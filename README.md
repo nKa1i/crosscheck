@@ -51,6 +51,17 @@ python -m venv .venv
 .venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
 ```
 
+## Deploy to Cloud (Free Docker Tier)
+
+- **Render (Free Docker Blueprint via `render.yaml`):**
+  1. Connect `https://github.com/nKa1i/neural_docs` (`crosscheck` branch) as a **Blueprint** or **Docker Web Service** on [Render](https://render.com).
+  2. Enter your `LLM_API_KEY` (Google AI Studio Gemini key) when prompted.
+  3. Render builds `Dockerfile` automatically and verifies health at `/api/config`.
+
+- **Railway (`railway.toml`):**
+  1. Create a Railway project from the `crosscheck` branch.
+  2. Set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-4-hydrogen`, and `LLM_API_KEY`.
+
 ## Run Tests
 
 ```bash

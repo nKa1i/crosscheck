@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: crosscheck-auditor
+    runtime: docker
+    plan: free
+    branch: crosscheck
+    healthCheckPath: /api/config
+    envVars:
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-4-hydrogen
+      - key: LLM_API_KEY
+        sync: false
