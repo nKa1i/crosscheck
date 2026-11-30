@@ -1,70 +1,58 @@
-# NeuralDocs AI
+---
+title: CrossCheck
+emoji: 🛡️
+colorFrom: sky
+colorTo: indigo
+sdk: docker
+app_port: 7860
+short_description: 4-Agent Cross-Language Contract & Spec Conflict Auditor
+---
 
-> Upload any project documents — get a clean, structured English spec with cross-file conflict detection. Powered by Groq (cloud) or LM Studio (local).
+# CrossCheck
 
-## What it does
+> **Catch cross-file contradictions before you sign.**  
+> A 4-Agent hybrid AI auditor that ingests mixed-language project bundles (`EN · 中文 · RU · ҚАЗ` — PDF, DOCX, CSV, `.zip`, notes, and source code), catches budget/currency, timeline, scope, and spec-vs-code clashes with **verbatim source citations**, and generates ready-to-send bilingual clarification emails and binding contract amendment addenda.
 
-- Extracts **goals, requirements, tech stack, team, timeline, budget, risks** from any documents (PDF, DOCX, TXT, code files)
-- Detects **contradictions across files** — e.g. two docs that specify different budgets or timelines
-- Works with documents in **any language** — always outputs a structured English spec
-- Exports results to **PDF and DOCX**
-- Protected against **prompt injection** via llm-guard
-- Results stream to the browser in real time via **Server-Sent Events**
+---
 
-## Live Demo
+## Live 4-Agent Architecture
 
-<!-- Add Railway URL here after first deployment -->
+1. **Agent 1 — Multilingual Claim Extractor:** Global line-numbered chunking (`22,000` chars/chunk, zero silent tail truncation) extracts auditable claims with **verbatim native-language `original_quote`** + exact line/page locations.
+2. **Agent 2 — Hybrid Contradiction Hunter:** Fuses Agent 1 claims, authority precedence (`Contract > SOW > Spec > Proposal/Code > Chat Notes`), and deterministic cross-currency/timeline normalization (`CNY/万元/¥`, `USD`, `EUR`, `KZT/теңге`, `RUB`) to catch numeric, semantic, and spec-vs-code contradictions plus missing/ambiguous clauses.
+3. **Agent 3 — Risk Synthesis & Bilingual Drafter:** Produces a reconciled master spec, **English + Simplified Chinese** client clarification email, and formal **Contract Amendment Addendum (`补充协议`)**.
+4. **Agent 4 — Deterministic Grounding & Scoring Gate:** Pure-Python Unicode verification checks every `original_quote` against the raw uploaded text to block hallucinations and compute a deterministic `0–100` risk score.
 
-## Quick Start — Self-Hosted (LM Studio)
+## Verified Multi-Bundle Benchmark (`scripts/run_benchmark.py`)
 
-1. Install [LM Studio](https://lmstudio.ai) and load any instruction-tuned model
-2. Enable the local server in LM Studio (default port 1234)
-3. Clone this repo and run:
-   ```bash
-   docker build -t neuraldocs .
-   docker run -p 8000:8000 neuraldocs
-   ```
-4. Open [http://localhost:8000](http://localhost:8000)
+| Metric | Result |
+| :--- | :--- |
+| **Verbatim Quote Grounding** | **91 / 91 (100.0%)** |
+| **Conflict Category Recall** | **93.8%** across 5 multilingual bundles |
+| **Control False Positives** | **0** on aligned EN/ZH contract bundle |
+| **Large-Doc Stress Test** | **64,622 chars** (EN MSA + ZH Annex + CSV) · `23/23` grounded in `25.1s` |
 
-## Quick Start — Cloud (Groq)
+## Swappable Cloud or Local LLMs
 
-1. Get a free [Groq API key](https://console.groq.com)
-2. Run with your key:
-   ```bash
-   docker build -t neuraldocs .
-   docker run -p 8000:8000 -e GROQ_API_KEY=gsk_... neuraldocs
-   ```
+Configured via `.env` (or live in the UI Settings drawer):
 
-## Deploy to Railway
+| Variable | Default | Options |
+| :--- | :--- | :--- |
+| `LLM_PROVIDER` | `gemini` | `gemini`, `groq`, `deepseek`, `openrouter`, `openai_compat`, `local` |
+| `LLM_MODEL` | `gemini-4-hydrogen` | Any model supported by your provider |
+| `LLM_API_KEY` | — | Provider API key (or `GEMINI_API_KEY`, `GROQ_API_KEY`, etc.) |
+| `LLM_BASE_URL` | — | Optional custom OpenAI-compatible endpoint |
 
-[![Deploy on Railway](https://railway.app/button.svg)](https://railway.app)
+## Quick Start (Local)
 
-1. Fork this repo
-2. Create a new project on [Railway](https://railway.app) and connect your fork
-3. Set `GROQ_API_KEY` in Railway environment variables
-4. Deploy — Railway auto-detects the Dockerfile
+```bash
+cp .env.example .env   # add your free Gemini API key from https://aistudio.google.com/apikey
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
+```
 
-## Environment Variables
+## Run Tests
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `GROQ_API_KEY` | Cloud only | — | Enables Groq cloud mode (`llama-3.3-70b-versatile`) |
-| `LM_STUDIO_HOST` | No | `host.docker.internal` | LM Studio host for self-hosted mode |
-| `LM_STUDIO_MODEL` | No | auto-detected | Override the LM Studio model name |
-
-## Architecture
-
-Documents are processed through a two-phase LLM pipeline:
-
-1. **MAP** — each file is chunked and fact-extracted sequentially using a local or cloud LLM
-2. **REDUCE** — all facts are merged, deduplicated, and synthesised into a structured English spec
-
-Cross-file conflicts (e.g. differing budgets across documents) are detected deterministically in Python — not guessed by the LLM. Results stream to the browser via Server-Sent Events as each phase completes.
-
-## Tech Stack
-
-`FastAPI` · `llm-guard` · `Groq / LM Studio` · `MAP-REDUCE pipeline` · `Server-Sent Events` · `Docker`
-
-## License
-
-MIT
+```bash
+.venv\Scripts\python.exe -m pytest -v
+```
