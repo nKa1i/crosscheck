@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "crosscheck",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./app/frontend",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "LLM_PROVIDER": "gemini",
+    "LLM_MODEL": "gemini-4-hydrogen"
+  }
+}

@@ -1471,14 +1471,16 @@ async function exportReport(fmt) {
       body: JSON.stringify(currentAuditData),
     });
     if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
+    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+    const ext = ctype.includes('text/plain') ? 'txt' : ctype.includes('msword') ? 'doc' : fmt;
     const blob = await resp.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `crosscheck_audit.${fmt}`;
+    a.download = `crosscheck_audit.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Downloaded crosscheck_audit.${fmt}`);
+    showToast(`Downloaded crosscheck_audit.${ext}`);
   } catch (e) {
     showError(e.message);
   }
