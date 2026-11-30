@@ -1,0 +1,161 @@
+{
+  "generated_at": "2026-11-30T12:51:00.296820+00:00",
+  "bundles_count": 5,
+  "category_recall": 0.938,
+  "quote_grounding_accuracy": 1.0,
+  "verified_quotes_total": 91,
+  "quotes_total": 91,
+  "control_false_positives": 0,
+  "max_bundle_chars": 64622,
+  "bundles": [
+    {
+      "bundle_id": "01_china_kazakhstan_saas",
+      "title": "SilkRoad Logistics Platform (EN + ZH + RU/KZ + Code)",
+      "languages": [
+        "en",
+        "zh",
+        "ru",
+        "kk"
+      ],
+      "file_count": 4,
+      "total_chars": 2027,
+      "expected_categories": [
+        "budget",
+        "deliverable",
+        "legal_sla",
+        "technical",
+        "timeline"
+      ],
+      "detected_categories": [
+        "budget",
+        "legal_sla",
+        "scope",
+        "technical",
+        "timeline"
+      ],
+      "conflicts_found": 6,
+      "ambiguities_found": 1,
+      "risk_score": 100,
+      "verified_quotes": 27,
+      "total_quotes": 27,
+      "verified_ratio": 1.0,
+      "duration_ms": 72462,
+      "tokens": 21909,
+      "model_name": "gemini-3.5-flash-lite"
+    },
+    {
+      "bundle_id": "02_bilingual_ecommerce_sow",
+      "title": "Cross-Border E-Commerce Mini-Store SOW (EN + ZH)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "file_count": 2,
+      "total_chars": 568,
+      "expected_categories": [
+        "budget",
+        "legal_sla",
+        "scope",
+        "timeline"
+      ],
+      "detected_categories": [
+        "budget",
+        "legal_sla",
+        "scope",
+        "timeline"
+      ],
+      "conflicts_found": 4,
+      "ambiguities_found": 2,
+      "risk_score": 87,
+      "verified_quotes": 17,
+      "total_quotes": 17,
+      "verified_ratio": 1.0,
+      "duration_ms": 12574,
+      "tokens": 11074,
+      "model_name": "gemini-3.5-flash-lite"
+    },
+    {
+      "bundle_id": "03_aligned_control_bundle",
+      "title": "Aligned Control Bundle — Zero Conflicts (EN + ZH)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "file_count": 2,
+      "total_chars": 567,
+      "expected_categories": [],
+      "detected_categories": [],
+      "conflicts_found": 0,
+      "ambiguities_found": 0,
+      "risk_score": 0,
+      "verified_quotes": 4,
+      "total_quotes": 4,
+      "verified_ratio": 1.0,
+      "duration_ms": 7791,
+      "tokens": 6549,
+      "model_name": "gemini-3.5-flash-lite"
+    },
+    {
+      "bundle_id": "04_large_enterprise_msa_stress",
+      "title": "Large Enterprise MSA Stress Test (50k+ Chars · EN + ZH + CSV)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "file_count": 3,
+      "total_chars": 64622,
+      "expected_categories": [
+        "budget",
+        "legal_sla",
+        "technical",
+        "timeline"
+      ],
+      "detected_categories": [
+        "budget",
+        "legal_sla",
+        "technical",
+        "timeline"
+      ],
+      "conflicts_found": 4,
+      "ambiguities_found": 2,
+      "risk_score": 84,
+      "verified_quotes": 23,
+      "total_quotes": 23,
+      "verified_ratio": 1.0,
+      "duration_ms": 25121,
+      "tokens": 39749,
+      "model_name": "gemini-3.5-flash-lite"
+    },
+    {
+      "bundle_id": "05_kazakh_russian_gov_procurement",
+      "title": "Astana Smart-Grid Procurement (KK + RU + EN)",
+      "languages": [
+        "kk",
+        "ru",
+        "en"
+      ],
+      "file_count": 3,
+      "total_chars": 1312,
+      "expected_categories": [
+        "budget",
+        "technical",
+        "timeline"
+      ],
+      "detected_categories": [
+        "budget",
+        "legal_sla",
+        "technical",
+        "timeline"
+      ],
+      "conflicts_found": 4,
+      "ambiguities_found": 2,
+      "risk_score": 90,
+      "verified_quotes": 20,
+      "total_quotes": 20,
+      "verified_ratio": 1.0,
+      "duration_ms": 24982,
+      "tokens": 15773,
+      "model_name": "gemini-3.5-flash-lite"
+    }
+  ]
+}

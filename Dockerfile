@@ -2,20 +2,18 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install dependencies first (layer cache)
+# Install DejaVu Unicode fonts for Cyrillic/Kazakh PDF rendering (CJK uses built-in STSong-Light CID font)
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
-RUN apt-get update && apt-get install -y fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy app code
 COPY app/ ./app/
-COPY tests/ ./tests/
+COPY tests/fixtures/ ./tests/fixtures/
 COPY main.py .
 
-# LM Studio runs on the host — override via env var at runtime:
-#   docker run -e LM_STUDIO_HOST=host.docker.internal -e LM_STUDIO_MODEL=qwen/qwen2.5-v1-7b ...
-ENV LM_STUDIO_HOST=host.docker.internal
-ENV LM_STUDIO_MODEL=qwen/qwen2.5-v1-7b
+ENV LLM_PROVIDER=gemini
+ENV LLM_MODEL=gemini-4-hydrogen
 
 EXPOSE 8000
 

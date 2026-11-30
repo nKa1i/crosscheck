@@ -1,0 +1,6 @@
+{
+  "title": "Large Enterprise MSA Stress Test (50k+ Chars · EN + ZH + CSV)",
+  "description": "Large-scale stress test (~55k chars, 170+ lines/article) with authoritative terms buried in Schedule D at the tail of the MSA, conflicting with a Chinese pricing annex and CSV schedule.",
+  "languages": ["en", "zh"],
+  "expected_conflict_categories": ["budget", "timeline", "technical", "legal_sla"]
+}

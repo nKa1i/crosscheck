@@ -1,0 +1,6 @@
+{
+  "title": "Aligned Control Bundle — Zero Conflicts (EN + ZH)",
+  "description": "Control test case where English contract and Chinese summary fully agree across currency ($40,000 USD ≈ ¥288,000 CNY), timeline (3 months), tech stack, and warranty.",
+  "languages": ["en", "zh"],
+  "expected_conflict_categories": []
+}

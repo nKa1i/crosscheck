@@ -1,0 +1,17 @@
+MASTER SERVICES AGREEMENT — SILKROAD LOGISTICS PLATFORM
+
+1. Project Scope & Deliverables
+Vendor shall deliver five (5) core modules: Warehouse WMS, Customs EDI Gateway, Fleet GPS Dashboard, Bilingual Mobile App, and Billing Engine.
+
+2. Contract Value & Payment
+Total contract value: $55,000 USD fixed price.
+Payment milestones: 30% upfront, 40% on UAT sign-off, 30% upon production launch.
+
+3. Delivery Timeline
+Project duration: 4 months from kickoff. Final production launch deadline: 2026-08-31.
+
+4. Hosting, Database & Security
+All customer and customs records must be deployed On-Premise inside Client's Almaty Tier-3 Data Center. Primary database must be PostgreSQL 16.
+
+5. Warranty & Support
+Vendor provides a 90-day post-launch defect warranty at no additional cost.

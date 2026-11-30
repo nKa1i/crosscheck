@@ -1,0 +1,13 @@
+STATEMENT OF WORK — STEPPE & SILK CROSS-BORDER STORE
+
+1. Fee Schedule
+Total project fee: $28,000 USD.
+
+2. Delivery Schedule
+Implementation timeline: 8 weeks from contract signature.
+
+3. Required Payment Integrations
+Checkout must support Stripe (international cards) and Kaspi Pay (Kazakhstan).
+
+4. Service Level Agreement (SLA)
+Production API uptime guarantee: 99.9% monthly availability.

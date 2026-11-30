@@ -1,0 +1,6 @@
+{
+  "title": "SilkRoad Logistics Platform (EN + ZH + RU/KZ + Code)",
+  "description": "Cross-border China–Kazakhstan logistics SaaS bundle with planted budget/currency, timeline, cloud vs. on-premise, database, and warranty conflicts.",
+  "languages": ["en", "zh", "ru", "kk"],
+  "expected_conflict_categories": ["budget", "timeline", "technical", "legal_sla", "deliverable"]
+}

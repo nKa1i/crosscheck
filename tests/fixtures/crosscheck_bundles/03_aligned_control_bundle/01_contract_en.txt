@@ -1,0 +1,7 @@
+SERVICE CONTRACT — AURORA ANALYTICS PORTAL
+
+Project Budget: $40,000 USD fixed price.
+Delivery Timeline: 3 months from kickoff, target launch 2026-09-30.
+Architecture & Hosting: Deployed on AWS Singapore using PostgreSQL 16 and FastAPI.
+Warranty: 60 days post-launch bug-fix warranty included.
+IP Ownership: Full source code IP transfers to Client upon final payment.

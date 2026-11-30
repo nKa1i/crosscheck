@@ -1,0 +1,11 @@
+VENDOR SERVICE LEVEL & DEPLOYMENT PROPOSAL — ASTANA SMART-GRID
+
+1. Commercial Fee Proposal
+Total vendor implementation fee: $72,000 USD (fixed fee, excluding local VAT).
+
+2. Delivery Schedule
+Estimated delivery timeline: 4 months from kickoff.
+
+3. Cloud Hosting Architecture
+System will be hosted on AWS Europe (Frankfurt) public cloud with PostgreSQL 16 managed RDS.
+Guaranteed production SLA: 99.5% monthly uptime.

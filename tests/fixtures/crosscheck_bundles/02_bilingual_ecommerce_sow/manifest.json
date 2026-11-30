@@ -1,0 +1,6 @@
+{
+  "title": "Cross-Border E-Commerce Mini-Store SOW (EN + ZH)",
+  "description": "Bilingual Statement of Work vs. WeChat meeting summary with conflicting budget, schedule, payment gateways, and uptime SLA.",
+  "languages": ["en", "zh"],
+  "expected_conflict_categories": ["budget", "timeline", "scope", "legal_sla"]
+}

@@ -3,1565 +3,1585 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NeuralDocs AI</title>
+<title>CrossCheck — Cross-Language Spec &amp; Contract Conflict Auditor</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230369A1'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='28'%3ECC%3C/text%3E%3C/svg%3E">
 
 <script src="https://unpkg.com/@tailwindcss/browser@4"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
 <style type="text/tailwindcss">
 @theme {
-  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --color-ink:       #0F172A;
-  --color-ink2:      #1E293B;
-  --color-ink3:      #334155;
-  --color-mute:      #64748B;
-  --color-mute2:     #94A3B8;
-  --color-line:      #E2E8F0;
-  --color-surface:   #FFFFFF;
-  --color-canvas:    #F8FAFC;
-  --color-canvas2:   #F1F5F9;
-  --color-brand:     #0369A1;
-  --color-brandDark: #075985;
-  --color-brandSoft: #E0F2FE;
-  --color-warn:      #B45309;
-  --color-warnSoft:  #FEF3C7;
-  --color-ok:        #15803D;
-  --color-okSoft:    #DCFCE7;
 }
 </style>
 
 <style>
-/* ── BASE ── */
-html, body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-body { background: #F8FAFC; color: #0F172A; letter-spacing: -0.005em; margin: 0; }
+  html, body {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #F8FAFC;
+    color: #0F172A;
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .view { display: none; }
+  .view.active { display: block; animation: fadeUp 220ms ease both; }
+  .subview { display: none; }
+  .subview.active { display: block; animation: fadeUp 180ms ease both; }
 
-:root {
-  --conflict-bg:   #FEF3C7;
-  --conflict-text: #92400E;
-  --text-muted:    #94A3B8;
-}
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes spin360 { to { transform: rotate(360deg); } }
+  @keyframes pulseRing {
+    0%   { transform: scale(0.85); opacity: 0.45; }
+    100% { transform: scale(1.6);  opacity: 0; }
+  }
+  .spin { animation: spin360 0.85s linear infinite; }
 
-/* ── ANIMATIONS ── */
-@keyframes spin360    { to { transform: rotate(360deg); } }
-@keyframes shimmer    { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
-@keyframes pulse-ring { 0% { transform: scale(0.82); opacity: 0.4; } 100% { transform: scale(1.55); opacity: 0; } }
-@keyframes viewIn     { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-@keyframes slideRight { from { transform: translateX(100%); } to { transform: translateX(0); } }
-@keyframes fadeUp     { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
-@keyframes fade-in    { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .drop-zone {
+    border: 2px dashed #CBD5E1;
+    transition: all 180ms ease;
+  }
+  .drop-zone.drag-over,
+  .drop-zone:hover {
+    border-color: #0369A1;
+    background: #F0F9FF;
+  }
 
-.spin { animation: spin360 0.9s linear infinite; }
-.t    { transition: all 180ms cubic-bezier(.4,0,.2,1); }
-.fade-in { animation: fade-in 300ms ease both; }
+  .stepper-node { position: relative; }
+  .stepper-node.active .node-dot::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 9999px;
+    border: 2px solid #0369A1;
+    animation: pulseRing 1.5s ease-out infinite;
+  }
 
-/* ── VIEW SWITCH ── */
-.view { display: none; }
-.view.active { display: block; animation: viewIn 240ms cubic-bezier(.2,.7,.2,1); }
-.tab-active { background: #F1F5F9; color: #0F172A !important; }
-
-/* ── DROP ZONE ── */
-.dashed-zone {
-  background-image:
-    repeating-linear-gradient(0deg,   #CBD5E1 0 7px, transparent 7px 15px),
-    repeating-linear-gradient(90deg,  #CBD5E1 0 7px, transparent 7px 15px),
-    repeating-linear-gradient(180deg, #CBD5E1 0 7px, transparent 7px 15px),
-    repeating-linear-gradient(270deg, #CBD5E1 0 7px, transparent 7px 15px);
-  background-position: 0 0, 0 0, 100% 0, 0 100%;
-  background-size: 2px 100%, 100% 2px, 2px 100%, 100% 2px;
-  background-repeat: no-repeat;
-}
-kbd {
-  font-family: 'JetBrains Mono', monospace; font-size: 10px;
-  background: #fff; border: 1px solid #E2E8F0; border-bottom-width: 2px;
-  border-radius: 4px; padding: 1px 5px; color: #334155;
-}
-
-/* ── PHASE STEPPER ── */
-.stepper { display: flex; padding: 8px 0; }
-.stepper-step { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; }
-.stepper-step:not(:last-child)::after {
-  content: ''; position: absolute; top: 19px;
-  left: calc(50% + 24px); width: calc(100% - 48px);
-  height: 2px; background: #E2E8F0; border-radius: 1px; transition: background 500ms ease;
-}
-.stepper-step.complete:not(:last-child)::after { background: #15803D; }
-.stepper-circle {
-  width: 40px; height: 40px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  position: relative; z-index: 1;
-  border: 2px solid #E2E8F0; background: #fff; color: #CBD5E1; transition: all 350ms ease;
-}
-.stepper-step.complete .stepper-circle { background: #DCFCE7; border-color: #15803D; color: #15803D; }
-.stepper-step.active  .stepper-circle { background: #E0F2FE; border-color: #0369A1; color: #0369A1; }
-.stepper-step.active .stepper-circle::before {
-  content: ''; position: absolute; inset: -6px; border-radius: 50%;
-  border: 2px solid #0369A1; opacity: 0; animation: pulse-ring 1.7s ease-out infinite;
-}
-.stepper-label    { margin-top: 10px; font-size: 12.5px; font-weight: 700; color: #0F172A; text-align: center; }
-.stepper-sublabel { font-size: 11px; color: #64748B; text-align: center; margin-top: 2px; line-height: 1.45; }
-.stepper-step.pending .stepper-label    { color: #CBD5E1; }
-.stepper-step.pending .stepper-sublabel { color: #E2E8F0; }
-
-/* ── FILE PROGRESS ITEMS ── */
-.fp-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 8px; margin-bottom: 3px; transition: background 200ms; }
-.fp-item.done       { background: #F0FDF4; }
-.fp-item.processing { background: #EFF6FF; }
-.fp-item.pending    { opacity: 0.4; }
-.fp-spinner { width: 16px; height: 16px; min-width: 16px; flex-shrink: 0; border-radius: 50%; border: 2px solid #BFDBFE; border-top-color: #0369A1; animation: spin360 0.8s linear infinite; }
-.fp-check { width: 16px; height: 16px; min-width: 16px; flex-shrink: 0; background: #15803D; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
-.fp-check svg { width: 9px; height: 9px; }
-.fp-dot { width: 16px; height: 16px; min-width: 16px; flex-shrink: 0; border: 2px solid #E2E8F0; border-radius: 50%; }
-.fp-name       { font-size: 13px; font-weight: 600; color: #0F172A; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fp-name.muted { color: #94A3B8; }
-.fp-tokens     { font-size: 11px; font-family: 'JetBrains Mono', monospace; color: #64748B; white-space: nowrap; }
-
-.shimmer-bar {
-  background: linear-gradient(90deg, #0369A1 0%, #38BDF8 50%, #0369A1 100%);
-  background-size: 400px 100%; animation: shimmer 1.8s linear infinite; transition: width 400ms ease;
-}
-
-/* ── RESULT SECTIONS ── */
-.result-section {
-  background: #fff; border: 1px solid #E2E8F0; border-radius: 12px;
-  padding: 20px 24px; margin-bottom: 10px; transition: box-shadow 180ms ease;
-  animation: fadeUp 260ms cubic-bezier(.2,.7,.2,1) both;
-}
-.result-section:hover { box-shadow: 0 1px 6px rgba(15,23,42,0.07); }
-.result-section.has-conflict,
-.result-section.conflict-section { border-left: 3px solid #F59E0B; padding-left: 21px; }
-.result-section h3 {
-  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em;
-  color: #64748B; margin: 0 0 14px; display: flex; align-items: center; justify-content: space-between;
-}
-.result-section h3 .conflict-badge {
-  font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
-  background: #FEF3C7; color: #B45309; padding: 2px 7px; border-radius: 4px;
-}
-.result-section p  { font-size: 14px; line-height: 1.75; color: #334155; margin: 0 0 6px; }
-.result-section p:last-child { margin-bottom: 0; }
-.result-section ul { padding-left: 20px; margin: 0; }
-.result-section li { font-size: 14px; line-height: 1.75; color: #334155; margin-bottom: 6px; }
-.result-section li:last-child { margin-bottom: 0; }
-
-.source-badge {
-  display: inline-flex; align-items: center;
-  font-size: 10px; font-weight: 600; font-family: 'JetBrains Mono', monospace;
-  background: #F1F5F9; color: #475569; border: 1px solid #E2E8F0;
-  padding: 2px 7px 2px 6px; border-radius: 4px; margin-left: 7px;
-  vertical-align: middle; letter-spacing: 0;
-}
-
-.conflict-inline {
-  margin-top: 10px; background: var(--conflict-bg, #FEF3C7);
-  border-left: 3px solid #F59E0B; padding: 10px 14px;
-  font-size: 13px; color: var(--conflict-text, #92400E);
-  border-radius: 0 6px 6px 0; cursor: pointer;
-  transition: background 150ms; display: flex; align-items: flex-start; gap: 10px;
-}
-.conflict-inline:hover { background: #FDE68A; }
-.conflict-inline strong { display: block; font-size: 11.5px; font-weight: 700; margin-bottom: 3px; }
-.conflict-cta {
-  margin-left: auto; font-size: 11.5px; font-weight: 700; color: #B45309;
-  white-space: nowrap; align-self: center;
-  text-decoration: underline; text-underline-offset: 2px;
-}
-
-.conflict-banner {
-  background: #FEF3C7; border: 1.5px solid #F59E0B; border-radius: 10px;
-  padding: 14px 18px; margin-bottom: 14px;
-}
-.conflict-banner strong { font-size: 15px; color: #92400E; font-weight: 700; display: block; margin-bottom: 4px; }
-.conflict-banner p  { font-size: 13px; color: #B45309; margin: 0; }
-.conflict-banner ul { padding-left: 18px; margin: 8px 0 0; color: #92400E; font-size: 13px; }
-
-#meta-content {
-  font-size: 12px; color: #64748B; font-family: 'JetBrains Mono', monospace;
-  background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px;
-  padding: 12px 16px; margin-top: 12px; line-height: 1.9;
-}
-#meta-content strong { color: #0F172A; }
-
-/* ── CONFLICT SLIDE-OVER MODAL ── */
-#conflict-modal {
-  position: fixed; inset: 0; z-index: 100;
-  background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px);
-  justify-content: flex-end;
-}
-.modal-panel {
-  width: 480px; max-width: 90vw; height: 100%;
-  background: #fff; display: flex; flex-direction: column;
-  box-shadow: -16px 0 48px rgba(15, 23, 42, 0.14);
-  animation: slideRight 300ms cubic-bezier(.4,0,.2,1); overflow-y: auto;
-}
-.modal-header {
-  position: sticky; top: 0; z-index: 10; background: #fff;
-  padding: 20px 24px 16px; border-bottom: 1px solid #E2E8F0;
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
-}
-.modal-body { padding: 24px; flex: 1; overflow-y: auto; }
-
-.diff-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
-.diff-box.highlight { background: #FEF3C7; border-color: #FCD34D; }
-.diff-box h4 {
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em;
-  color: #64748B; margin: 0 0 10px; font-family: 'JetBrains Mono', monospace;
-}
-.diff-box.highlight h4 { color: #B45309; }
-.diff-box p             { font-size: 13.5px; color: #334155; line-height: 1.65; margin: 0; }
-.diff-box.highlight p   { color: #92400E; }
-
-/* ── ARCHIVE TABLE ── */
-.ar-head, .ar-row-item {
-  display: grid; grid-template-columns: 1fr 80px 150px 130px 110px 40px;
-  gap: 16px; padding: 0 24px; align-items: center;
-}
-.ar-head { height: 44px; background: #F8FAFC; border-bottom: 1px solid #E2E8F0; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #64748B; }
-.ar-row-item { min-height: 64px; cursor: pointer; border-bottom: 1px solid #E2E8F0; transition: background 150ms; }
-.ar-row-item:last-child { border-bottom: none; }
-.ar-row-item:hover { background: #F8FAFC; }
-
-.archive-empty { padding: 72px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.ar-empty-icon { width: 56px; height: 56px; border-radius: 14px; background: #F1F5F9; border: 1px solid #E2E8F0; display: flex; align-items: center; justify-content: center; color: #CBD5E1; margin-bottom: 6px; }
-
-/* ── PROGRESS PILL ── */
-#progress-pill {
-  display: none;
-  position: fixed;
-  bottom: 28px;
-  right: 28px;
-  z-index: 100;
-  width: 320px;
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-radius: 14px;
-  padding: 14px 16px;
-  box-shadow: 0 8px 28px rgba(15,23,42,0.13);
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-}
-#progress-pill.pill-visible { display: flex; }
-#progress-pill:hover { box-shadow: 0 10px 32px rgba(15,23,42,0.18); }
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(4px);
+    display: none;
+    justify-content: flex-end;
+  }
+  .drawer-backdrop.open { display: flex; }
+  .drawer-panel {
+    width: 520px;
+    max-width: 94vw;
+    height: 100%;
+    background: #FFFFFF;
+    box-shadow: -16px 0 48px rgba(15, 23, 42, 0.16);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
 </style>
 </head>
+<body class="min-h-screen flex flex-col">
 
-<body class="min-h-screen">
-
-<!-- ══ SVG ICON TEMPLATES ══ -->
-<template id="i-brain"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/></svg></template>
-<template id="i-upload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></template>
-<template id="i-folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></template>
-<template id="i-file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></template>
-<template id="i-download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></template>
-<template id="i-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></template>
-<template id="i-alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></template>
-<template id="i-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></template>
-<template id="i-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/><circle cx="12" cy="12" r="3"/></svg></template>
-<template id="i-x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></template>
-<template id="i-arrow-right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></template>
-<template id="i-sparkle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4"/><path d="M17 19h4"/></svg></template>
-<template id="i-bell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></template>
-<template id="i-share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></template>
-<template id="i-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></template>
-<template id="i-parse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg></template>
-<template id="i-map-phase"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="6" height="6" rx="1"/><rect x="16" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M5 9v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M12 13v2"/></svg></template>
-<template id="i-reduce"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 16v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/><path d="m9 12 3 3 3-3"/><line x1="12" y1="5" x2="12" y2="15"/></svg></template>
-<template id="i-finalize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></template>
-
-<!-- ══ CONFLICT SLIDE-OVER MODAL ══ -->
-<div id="conflict-modal" style="display:none;" onclick="closeModalOnOverlay(event)">
-  <div class="modal-panel" onclick="event.stopPropagation()">
-    <div class="modal-header">
+<!-- ── TOP NAVIGATION BAR ── -->
+<header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 sm:py-0 sm:h-16 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
+    <div class="flex items-center gap-2.5 cursor-pointer shrink-0" onclick="switchView('upload')">
+      <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-sky-700 text-white flex items-center justify-center font-extrabold text-xs sm:text-sm shadow-sm">
+        CC
+      </div>
       <div>
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#B45309] mb-1 flex items-center gap-1.5">
-          <span class="h-3 w-3 inline-block" data-icon="i-alert"></span> Conflict details
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-slate-900 tracking-tight text-sm sm:text-base">CrossCheck</span>
+          <span class="hidden md:inline-flex text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
+            4-Agent Auditor
+          </span>
         </div>
-        <div id="modal-field-name" class="text-[17px] font-extrabold text-[#0F172A] leading-tight"></div>
-      </div>
-      <button onclick="closeConflictModal()" class="h-8 w-8 rounded-[7px] bg-[#F1F5F9] text-[#64748B] grid place-items-center hover:bg-[#E2E8F0] t flex-shrink-0">
-        <span class="h-4 w-4 block" data-icon="i-x"></span>
-      </button>
-    </div>
-    <div class="modal-body">
-      <p class="text-[12px] text-[#64748B] mb-4 leading-relaxed">Two or more source files make conflicting claims about this field. The <span class="font-semibold text-[#B45309]">highlighted entry</span> is the one that differs from the majority.</p>
-      <div id="diff-container"></div>
-      <div class="mt-6 pt-5 border-t border-[#E2E8F0] flex items-center gap-2">
-        <button onclick="closeConflictModal()" class="flex-1 h-9 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#334155] hover:bg-[#F1F5F9] t">Dismiss</button>
-        <button onclick="markConflictResolved()" class="flex-1 h-9 rounded-[8px] bg-[#0369A1] text-white text-[12.5px] font-semibold hover:bg-[#075985] t">Mark as resolved</button>
+        <p class="text-[11px] text-slate-500 hidden md:block leading-tight">Cross-Language Spec &amp; Contract Conflict Detection</p>
       </div>
     </div>
-  </div>
-</div>
 
-<!-- ══ HEADER ══ -->
-<header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#E2E8F0]">
-  <div class="max-w-[1280px] mx-auto px-8 h-16 flex items-center justify-between">
-    <div class="flex items-center gap-8">
-      <button type="button" aria-label="Go to home" onclick="clearPipelineGhost(); go('upload')" class="flex items-center gap-2.5 cursor-pointer hover:opacity-80 t text-left">
-        <div class="h-8 w-8 rounded-[8px] bg-[#0F172A] text-white flex items-center justify-center">
-          <span class="h-[18px] w-[18px] block" data-icon="i-brain"></span>
-        </div>
-        <div class="leading-none">
-          <div class="font-extrabold text-[15px] text-[#0F172A]">NeuralDocs<span class="text-[#0369A1]">.</span></div>
-          <div class="text-[10px] font-semibold text-[#94A3B8] tracking-[0.08em] uppercase mt-0.5">Documentation Intelligence</div>
-        </div>
+    <nav class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center gap-1 bg-slate-100 p-1 rounded-xl">
+      <button id="nav-upload" onclick="switchView('upload')" class="nav-btn flex-1 sm:flex-initial justify-center whitespace-nowrap px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5">
+        New Audit
       </button>
-      <nav class="flex items-center gap-1">
-        <button data-tab="upload" class="nav-tab t flex items-center gap-2 px-3.5 h-9 rounded-[8px] text-[13px] font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] whitespace-nowrap">
-          <span class="h-4 w-4 shrink-0" data-icon="i-upload"></span>Create Document
-        </button>
-        <button data-tab="archive" class="nav-tab t flex items-center gap-2 px-3.5 h-9 rounded-[8px] text-[13px] font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] whitespace-nowrap">
-          <span class="h-4 w-4 shrink-0" data-icon="i-folder"></span>Load from Archive
-          <span class="ml-1 text-[10px] font-bold bg-[#F1F5F9] text-[#64748B] px-1.5 py-0.5 rounded shrink-0" id="archive-tab-count">0</span>
-        </button>
-      </nav>
-    </div>
-    <div class="flex items-center gap-2">
-      <button class="h-9 w-9 grid place-items-center rounded-[8px] text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] t relative">
-        <span class="h-[18px] w-[18px]" data-icon="i-bell"></span>
-        <span class="absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[#0369A1]"></span>
+      <button id="nav-report" onclick="switchView('report')" class="nav-btn flex-1 sm:flex-initial justify-center whitespace-nowrap px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition text-slate-500 flex items-center gap-1.5">
+        Report
       </button>
-      <button class="h-9 w-9 grid place-items-center rounded-[8px] text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] t">
-        <span class="h-[18px] w-[18px]" data-icon="i-settings"></span>
+      <button id="nav-archive" onclick="switchView('archive')" class="nav-btn flex-1 sm:flex-initial justify-center whitespace-nowrap px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition text-slate-500 flex items-center gap-1.5">
+        Archive
+        <span id="archive-count-pill" class="mono text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">0</span>
       </button>
-      <div class="h-5 w-px bg-[#E2E8F0] mx-1"></div>
-      <div class="flex items-center gap-2.5">
-        <div class="h-8 w-8 rounded-full bg-[#1E293B] text-white text-[11.5px] font-bold grid place-items-center">ND</div>
-        <div class="leading-tight">
-          <div class="text-[12.5px] font-semibold text-[#0F172A]">NeuralDocs AI</div>
-          <div class="text-[10.5px] text-[#64748B]">Local · LM Studio</div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="max-w-[1280px] mx-auto px-8 h-[42px] flex items-center justify-between border-t border-[#E2E8F0]/70">
-    <div class="flex items-center gap-2 text-[12.5px] text-[#64748B]">
-      <span class="font-semibold text-[#0F172A]">Workspace</span>
-      <span class="text-[#CBD5E1]">/</span>
-      <span id="breadcrumb-project" class="font-semibold text-[#0F172A]">New Analysis</span>
-      <span class="ml-3 inline-flex items-center gap-1.5 bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
-        <span class="h-1.5 w-1.5 rounded-full bg-[#15803D]"></span> Active
-      </span>
-    </div>
-    <div class="flex items-center gap-3 text-[11.5px] text-[#64748B]">
-      <span id="token-display" class="hidden">Tokens <span class="text-[#0F172A] font-semibold font-mono" id="header-tokens">0</span></span>
-    </div>
+    </nav>
+
+    <button onclick="openSettingsDrawer()" id="provider-pill" class="order-2 sm:order-3 flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition text-xs font-medium text-slate-700 shrink-0 cursor-pointer">
+      <span id="provider-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+      <span id="provider-label" class="mono max-w-[140px] sm:max-w-[240px] truncate">Loading…</span>
+      <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+    </button>
   </div>
 </header>
 
+<!-- ── MAIN CONTENT ── -->
+<main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8">
 
-<!-- ══ MAIN ══ -->
-<main class="max-w-[1280px] mx-auto px-8 pt-10 pb-36">
+  <!-- Error Toast / Banner -->
+  <div id="error-banner" class="hidden mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start justify-between gap-4">
+    <div>
+      <strong class="font-bold block mb-0.5">Audit Error</strong>
+      <span id="error-text"></span>
+    </div>
+    <button onclick="hideError()" class="text-red-500 hover:text-red-700 font-bold text-lg leading-none">&times;</button>
+  </div>
 
-<!-- ══ SCREEN 1 · UPLOAD ══ -->
-<section class="view" data-view="upload">
-  <div class="grid grid-cols-12 gap-10">
-
-    <!-- Left column -->
-    <div class="col-span-12 lg:col-span-8">
-      <div class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#0369A1] mb-3">
-        <span class="h-3.5 w-3.5" data-icon="i-sparkle"></span> New analysis
+  <!-- ════════════════ VIEW 1: NEW AUDIT (UPLOAD + DEMO BUNDLES) ════════════════ -->
+  <section id="view-upload" class="view active">
+    <div class="mb-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+          Catch cross-file contradictions before you sign.
+        </h1>
+        <p class="mt-2 text-sm text-slate-600 max-w-2xl">
+          Drop mixed-language contracts, proposals, meeting notes, and source code (<span class="mono font-medium">EN · 中文 · RU · ҚАЗ</span>).
+          CrossCheck runs a 4-Agent hybrid audit with deterministic cross-currency checks and verbatim quote grounding.
+        </p>
       </div>
-      <h1 class="font-extrabold text-[42px] leading-[1.06] text-[#0F172A]" style="letter-spacing:-0.02em">
-        Drop in your project docs.<br>
-        <span class="text-[#94A3B8]">Get every contradiction, surfaced.</span>
-      </h1>
-      <p class="mt-4 text-[15px] text-[#475569] max-w-[540px] leading-relaxed">
-        NeuralDocs reads briefs, SOWs, design specs, and stakeholder notes — then cross-references every claim to find the places your sources disagree.
-      </p>
+      <div class="flex flex-wrap gap-2 text-[11px] font-semibold text-slate-600">
+        <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200">CNY / USD / EUR / KZT / RUB</span>
+        <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200">Verbatim Quote Gate</span>
+        <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200">Bilingual EN/ZH Email</span>
+      </div>
+    </div>
 
-      <form id="upload-form" class="mt-8">
-        <input type="file" id="json-file-input" accept=".json" style="display:none">
-        <input type="file" id="file-input" name="files" multiple accept=".txt,.md,.json,.py,.java,.docx,.pdf" style="display:none">
-
-        <!-- Drop zone -->
-        <div id="drop-zone" onclick="document.getElementById('file-input').click()"
-             class="dashed-zone bg-[#F8FAFC]/60 rounded-[14px] p-10 t hover:bg-[#E0F2FE]/30 cursor-pointer group">
-          <div class="flex flex-col items-center text-center">
-            <div class="h-14 w-14 rounded-[12px] bg-white border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] grid place-items-center mb-5 group-hover:border-[#0369A1] t">
-              <span class="h-6 w-6 text-[#0F172A] group-hover:text-[#0369A1] t" data-icon="i-upload"></span>
-            </div>
-            <div class="text-[19px] font-bold text-[#0F172A]">Drop files here, or <span class="text-[#0369A1] underline decoration-2 underline-offset-3">browse</span></div>
-            <div class="text-[13px] text-[#64748B] mt-2">Up to 25 files · 50 MB each · Encrypted at rest</div>
-            <div class="mt-5 text-[13px] text-[#94A3B8]" onclick="event.stopPropagation(); document.getElementById('json-file-input').click()">
-              Or <span class="text-[#0369A1] underline cursor-pointer">load a .json result file</span>
-            </div>
-            <div class="mt-5 flex flex-wrap items-center justify-center gap-1.5">
-              <span class="px-2.5 py-1 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] font-mono">.TXT</span>
-              <span class="px-2.5 py-1 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] font-mono">.MD</span>
-              <span class="px-2.5 py-1 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] font-mono">.JSON</span>
-              <span class="px-2.5 py-1 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] font-mono">.PDF</span>
-              <span class="px-2.5 py-1 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] font-mono">.DOCX</span>
-            </div>
-          </div>
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Left: Upload + Precedence Queue -->
+      <div class="lg:col-span-7 space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Upload Project Bundle</h2>
+          <span class="text-xs text-slate-400">Up to 10 files or .zip · PDF, DOCX, CSV, Code</span>
         </div>
 
-        <!-- Staged files list (populated by JS) -->
-        <div id="staged-files-container" class="mt-4" style="display:none">
-          <div class="bg-white border border-[#E2E8F0] rounded-[12px] divide-y divide-[#E2E8F0]">
-            <div class="px-5 py-3 flex items-center justify-between">
-              <div id="staged-count" class="text-[12.5px] font-semibold text-[#0F172A]"></div>
-              <button type="button" onclick="clearAllFiles()" class="text-[12px] font-semibold text-[#64748B] hover:text-[#0F172A] t">Clear all</button>
-            </div>
-            <div id="staged-files-list"></div>
+        <div id="drop-zone" class="drop-zone rounded-xl p-8 text-center cursor-pointer bg-slate-50/70">
+          <input id="file-input" type="file" multiple class="hidden"
+                 accept=".zip,.pdf,.docx,.txt,.md,.py,.js,.ts,.java,.go,.rs,.json,.yaml,.yml,.csv,.html,.css">
+          <div class="w-12 h-12 rounded-2xl bg-sky-100 text-sky-700 mx-auto mb-3 flex items-center justify-center">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+            </svg>
           </div>
+          <p class="text-sm font-bold text-slate-800">Drop project files or a .zip bundle here</p>
+          <p class="text-xs text-slate-500 mt-1">Mix English contracts, Chinese proposals, Russian/Kazakh specs, CSV schedules &amp; code</p>
         </div>
 
-        <!-- CTA row -->
-        <div class="mt-5 flex justify-end">
-          <button id="analyze-btn" type="submit"
-                  class="group inline-flex items-center gap-2 h-12 px-6 rounded-[10px] bg-[#0369A1] text-white text-[14px] font-bold hover:bg-[#075985] t shadow-[0_1px_2px_rgba(15,23,42,0.1)]">
-            Analyze Documents
-            <span class="h-4 w-4 group-hover:translate-x-0.5 t" data-icon="i-arrow-right"></span>
+        <!-- Selected Files List with Precedence Selector -->
+        <div id="file-queue-wrap" class="hidden mt-5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-slate-700">Selected Files &amp; Authority Precedence</span>
+            <button onclick="clearFiles()" class="text-xs text-slate-400 hover:text-red-600 font-medium">Clear all</button>
+          </div>
+          <p class="text-[11px] text-slate-500 mb-3">
+            Higher authority (#1 Contract) overrides lower authority (#5 Chat Notes) in conflict recommendations.
+          </p>
+          <div id="file-queue" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+
+          <button id="btn-run-audit" onclick="startUploadedAudit()"
+                  class="mt-5 w-full py-3 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
+            <span>Run 4-Agent CrossCheck Audit</span>
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
           </button>
         </div>
-      </form>
-    </div>
-
-    <!-- Right sidebar -->
-    <aside class="col-span-12 lg:col-span-4">
-      <div class="bg-white border border-[#E2E8F0] rounded-[14px] p-5">
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8] mb-4">What you'll get</div>
-        <ul class="space-y-4">
-          <li class="flex gap-3">
-            <span class="mt-0.5 h-5 w-5 rounded-full bg-[#E0F2FE] text-[#0369A1] grid place-items-center shrink-0">
-              <span class="h-3 w-3" data-icon="i-check"></span>
-            </span>
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#0F172A] leading-tight">Structured extraction</div>
-              <div class="text-[12px] text-[#64748B] mt-0.5 leading-relaxed">Budget, scope, timeline, team, deliverables — typed and sourced.</div>
-            </div>
-          </li>
-          <li class="flex gap-3">
-            <span class="mt-0.5 h-5 w-5 rounded-full bg-[#E0F2FE] text-[#0369A1] grid place-items-center shrink-0">
-              <span class="h-3 w-3" data-icon="i-check"></span>
-            </span>
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#0F172A] leading-tight">Cross-document conflict map</div>
-              <div class="text-[12px] text-[#64748B] mt-0.5 leading-relaxed">Every disagreement, paired with both source snippets.</div>
-            </div>
-          </li>
-          <li class="flex gap-3">
-            <span class="mt-0.5 h-5 w-5 rounded-full bg-[#E0F2FE] text-[#0369A1] grid place-items-center shrink-0">
-              <span class="h-3 w-3" data-icon="i-check"></span>
-            </span>
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#0F172A] leading-tight">Exportable report</div>
-              <div class="text-[12px] text-[#64748B] mt-0.5 leading-relaxed">Hand off as PDF or DOCX in one click.</div>
-            </div>
-          </li>
-        </ul>
       </div>
 
-      <div class="mt-4 bg-[#0F172A] text-white rounded-[14px] p-5">
-        <div class="flex items-center gap-2 mb-2">
-          <span class="h-4 w-4 text-[#38BDF8]" data-icon="i-sparkle"></span>
-          <div class="text-[10px] font-bold uppercase tracking-[0.14em] text-[#475569]">Pro tip</div>
-        </div>
-        <div class="text-[14px] font-semibold leading-snug">Mix file types for a richer map.</div>
-        <div class="text-[12.5px] text-[#64748B] mt-1.5 leading-relaxed">A SOW + Slack export + design spec usually yields 3× more useful conflicts than three identical briefs.</div>
-      </div>
-    </aside>
-  </div>
-</section>
-
-<!-- ══ SCREEN 2 · PROCESSING ══ -->
-<section class="view" data-view="processing">
-  <div class="max-w-[720px] mx-auto">
-
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <div class="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0369A1]">Analyzing</div>
-        <h2 id="processing-title" class="font-extrabold text-[26px] mt-1 text-[#0F172A]" style="letter-spacing:-0.015em">Reading your documents…</h2>
-      </div>
-      <button onclick="clearPipelineGhost(); go('upload')" class="h-9 px-3.5 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#334155] hover:bg-[#F1F5F9] t flex items-center gap-2">
-        <span class="h-3.5 w-3.5" data-icon="i-x"></span> Cancel
-      </button>
-    </div>
-
-    <div class="bg-white border border-[#E2E8F0] rounded-[16px] overflow-hidden">
-      <!-- top progress bar -->
-      <div class="h-1 bg-[#F1F5F9]">
-        <div id="overall-progress-bar" class="h-full shimmer-bar" style="width: 0%"></div>
-      </div>
-
-      <div class="p-8">
-        <!-- Big % ring + context -->
-        <div class="flex items-center gap-6 mb-8">
-          <div class="relative h-20 w-20 shrink-0">
-            <svg class="absolute inset-0 -rotate-90" viewBox="0 0 80 80">
-              <circle cx="40" cy="40" r="34" fill="none" stroke="#F1F5F9" stroke-width="6"/>
-              <circle id="progress-ring-circle" cx="40" cy="40" r="34" fill="none" stroke="#0369A1" stroke-width="6"
-                      stroke-dasharray="213.6" stroke-dashoffset="213.6" stroke-linecap="round"/>
-            </svg>
-            <div class="absolute inset-0 flex items-center justify-center">
-              <span id="progress-ring-pct" class="text-[18px] font-extrabold text-[#0F172A]">0%</span>
-            </div>
+      <!-- How the 4-Agent Hybrid Architecture Works -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">How CrossCheck's 4-Agent Engine Works</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="mono text-[10px] font-bold text-sky-700 mb-0.5">AGENT 1</div>
+            <div class="font-bold text-slate-800">Claim Extractor</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Extracts verbatim native-language quotes + lines.</p>
           </div>
-          <div class="flex-1">
-            <div id="progress-text" class="text-[15px] font-bold text-[#0F172A]">Initializing pipeline…</div>
-            <div class="mt-3 flex items-center gap-4 text-[11.5px] text-[#64748B] font-mono">
-              <span id="file-count-display"></span>
-              <span class="text-[#E2E8F0]" id="token-sep" style="display:none">|</span>
-              <span id="token-counter"></span>
-            </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="mono text-[10px] font-bold text-sky-700 mb-0.5">AGENT 2</div>
+            <div class="font-bold text-slate-800">Conflict Hunter</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Normalizes currencies &amp; catches semantic/code clashes.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="mono text-[10px] font-bold text-sky-700 mb-0.5">AGENT 3</div>
+            <div class="font-bold text-slate-800">EN / 中文 Drafter</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Synthesizes master spec &amp; bilingual client email.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="mono text-[10px] font-bold text-emerald-700 mb-0.5">AGENT 4</div>
+            <div class="font-bold text-slate-800">Grounding Gate</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Pure-Python verification of every source quote.</p>
           </div>
         </div>
+      </div>
+      <!-- Verified Benchmark Summary Card (loaded from /api/benchmark/summary) -->
+      <div id="benchmark-card" class="hidden bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Verified Multi-Bundle &amp; 60k-Char Stress Benchmark</div>
+          <span id="bench-updated" class="mono text-[10px] text-slate-400"></span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+            <div class="text-[10px] font-bold uppercase text-emerald-700">Quote Grounding</div>
+            <div id="bench-grounding" class="mono text-lg font-extrabold text-emerald-900 mt-0.5">—</div>
+          </div>
+          <div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+            <div class="text-[10px] font-bold uppercase text-sky-700">Category Recall</div>
+            <div id="bench-recall" class="mono text-lg font-extrabold text-sky-900 mt-0.5">—</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-[10px] font-bold uppercase text-slate-500">False Positives</div>
+            <div id="bench-fp" class="mono text-lg font-extrabold text-slate-900 mt-0.5">0</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-[10px] font-bold uppercase text-slate-500">Largest Stress Test</div>
+            <div id="bench-maxchars" class="mono text-lg font-extrabold text-slate-900 mt-0.5">—</div>
+          </div>
+        </div>
+      </div>
+      </div>
 
-        <!-- 4-phase stepper -->
-        <div class="bg-[#F8FAFC] rounded-[12px] p-6 mb-6">
-          <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8] mb-5">Pipeline phases</div>
-          <div class="stepper" id="phase-stepper">
-            <div class="stepper-step active" data-phase="0">
-              <div class="stepper-circle">
-                <span class="h-5 w-5 block" data-icon="i-parse"></span>
-              </div>
-              <div class="stepper-label">Parsing</div>
-              <div class="stepper-sublabel">Text extraction</div>
+      <!-- Right: One-Click Synthetic Multilingual Demo Bundles -->
+      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">One-Click Multilingual Demos</h2>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">Instant Test</span>
+        </div>
+        <p class="text-xs text-slate-500 mb-4">
+          Test the live 4-Agent pipeline immediately on realistic synthetic cross-border bundles (including a zero-conflict control case).
+        </p>
+        <div id="demo-bundles-list" class="space-y-3 flex-1">
+          <div class="text-xs text-slate-400 py-8 text-center">Loading demo bundles…</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════ VIEW 2: LIVE 4-AGENT PROCESSING ════════════════ -->
+  <section id="view-progress" class="view">
+    <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 p-7 shadow-xs">
+      <div class="flex items-center justify-between gap-4 mb-6">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Live 4-Agent Pipeline</span>
+          <h2 id="progress-headline" class="text-xl font-extrabold text-slate-900 mt-0.5">Initializing CrossCheck…</h2>
+        </div>
+        <div class="w-9 h-9 rounded-full border-3 border-sky-100 border-t-sky-700 spin shrink-0"></div>
+      </div>
+
+      <!-- 4-Agent Visual Stepper -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+        <div id="step-agent-1" class="stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center">1</span>
+            <span class="text-xs font-bold text-slate-800">Agent 1</span>
+          </div>
+          <p class="text-[11px] text-slate-500">Multilingual Claims</p>
+        </div>
+        <div id="step-agent-2" class="stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center">2</span>
+            <span class="text-xs font-bold text-slate-800">Agent 2</span>
+          </div>
+          <p class="text-[11px] text-slate-500">Conflict Hunter</p>
+        </div>
+        <div id="step-agent-3" class="stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center">3</span>
+            <span class="text-xs font-bold text-slate-800">Agent 3</span>
+          </div>
+          <p class="text-[11px] text-slate-500">Spec &amp; EN/ZH Email</p>
+        </div>
+        <div id="step-agent-4" class="stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center">4</span>
+            <span class="text-xs font-bold text-slate-800">Agent 4</span>
+          </div>
+          <p class="text-[11px] text-slate-500">Quote Grounding</p>
+        </div>
+      </div>
+
+      <!-- File Progress Bar -->
+      <div id="file-progress-wrap" class="hidden mb-5">
+        <div class="flex justify-between text-xs font-medium text-slate-600 mb-1.5">
+          <span id="file-progress-label">Extracting claims…</span>
+          <span id="file-progress-count" class="mono">0 / 0</span>
+        </div>
+        <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
+          <div id="file-progress-bar" class="h-full bg-sky-600 transition-all duration-300" style="width: 5%"></div>
+        </div>
+      </div>
+
+      <!-- Live Agent Trace Stream -->
+      <div class="bg-slate-900 text-slate-100 rounded-xl p-4">
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-2">Live Agent Execution Trace</div>
+        <div id="live-trace-log" class="mono text-xs space-y-1.5 text-slate-300">
+          <div>→ Connecting to 4-Agent stream…</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════ VIEW 3: INTERACTIVE AUDIT REPORT ════════════════ -->
+  <section id="view-report" class="view">
+    <div id="report-empty" class="bg-white rounded-2xl border border-slate-200 p-12 text-center">
+      <p class="text-sm font-semibold text-slate-700">No audit loaded yet.</p>
+      <p class="text-xs text-slate-500 mt-1">Run a new audit or load one from Archive.</p>
+      <button onclick="switchView('upload')" class="mt-4 px-4 py-2 rounded-lg bg-sky-700 text-white text-xs font-bold">Go to New Audit</button>
+    </div>
+
+    <div id="report-body" class="hidden space-y-5">
+      <!-- Executive Risk Header Card -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+        <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2 mb-1.5">
+              <span id="rep-risk-badge" class="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">HIGH RISK</span>
+              <span id="rep-grounding-badge" class="mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                ✓ 100% Quotes Grounded
+              </span>
+              <span id="rep-model-badge" class="mono text-[11px] text-slate-500 px-2 py-0.5 rounded-full bg-slate-100">gemini</span>
             </div>
-            <div class="stepper-step pending" data-phase="1">
-              <div class="stepper-circle">
-                <span class="h-5 w-5 block" data-icon="i-map-phase"></span>
-              </div>
-              <div class="stepper-label">Mapping</div>
-              <div class="stepper-sublabel">Per-file LLM<br>extraction</div>
-            </div>
-            <div class="stepper-step pending" data-phase="2">
-              <div class="stepper-circle">
-                <span class="h-5 w-5 block" data-icon="i-reduce"></span>
-              </div>
-              <div class="stepper-label">Reducing</div>
-              <div class="stepper-sublabel">Conflict<br>detection</div>
-            </div>
-            <div class="stepper-step pending" data-phase="3">
-              <div class="stepper-circle">
-                <span class="h-5 w-5 block" data-icon="i-finalize"></span>
-              </div>
-              <div class="stepper-label">Finalizing</div>
-              <div class="stepper-sublabel">Output<br>assembly</div>
-            </div>
+            <h1 id="rep-project-name" class="text-2xl font-extrabold text-slate-900 tracking-tight">Project Audit</h1>
+            <p id="rep-verdict" class="mt-2 text-sm text-slate-600 leading-relaxed max-w-3xl"></p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button onclick="exportReport('pdf')" class="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition cursor-pointer">
+              Export PDF
+            </button>
+            <button onclick="exportReport('docx')" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer">
+              Export DOCX
+            </button>
+            <button onclick="copyAuditJson()" class="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 text-xs font-semibold transition cursor-pointer">
+              Copy JSON
+            </button>
           </div>
         </div>
 
-        <!-- Per-file progress -->
-        <div class="mb-1 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8]">Files</div>
-        <ol id="file-progress-list" class="mb-6"></ol>
+        <!-- KPI Strip -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100">
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Risk Score</div>
+            <div class="mt-1 flex items-baseline gap-1.5">
+              <span id="kpi-risk-score" class="mono text-2xl font-extrabold text-slate-900">0</span>
+              <span class="mono text-xs text-slate-400">/ 100</span>
+            </div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Open Conflicts</div>
+            <div id="kpi-conflicts" class="mt-1 mono text-2xl font-extrabold text-slate-900">0</div>
+            <div id="kpi-conflicts-sub" class="text-[11px] text-slate-500 mt-0.5">0 High · 0 Med · 0 Low</div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Ambiguities</div>
+            <div id="kpi-ambiguities" class="mt-1 mono text-2xl font-extrabold text-slate-900">0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Missing / vague clauses</div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Verified Quotes</div>
+            <div id="kpi-grounding" class="mt-1 mono text-2xl font-extrabold text-emerald-700">100%</div>
+            <div id="kpi-grounding-sub" class="text-[11px] text-slate-500 mt-0.5">Deterministic match</div>
+          </div>
+        </div>
 
-        <!-- Live log stream -->
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8] mb-2">Log</div>
-        <div id="log-stream" class="bg-[#0F172A] rounded-[10px] p-4 font-mono text-[11.5px] leading-relaxed text-[#64748B]">
-          <div><span class="text-[#0369A1]">→</span> <span class="text-[#475569]">[00:00]</span> Pipeline initialized</div>
+        <!-- Analyzed Documents Ribbon -->
+        <div class="mt-4 pt-4 border-t border-slate-100">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Analyzed Files (Authority Hierarchy)</div>
+          <div id="rep-docs-ribbon" class="flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+
+      <!-- Report Sub-Navigation -->
+      <div class="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
+        <button id="sub-btn-conflicts" onclick="switchSubView('conflicts')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition bg-slate-900 text-white">
+          Conflicts Register <span id="tab-count-conflicts" class="mono ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px]">0</span>
+        </button>
+        <button id="sub-btn-ambiguities" onclick="switchSubView('ambiguities')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
+          Ambiguities &amp; Gaps <span id="tab-count-ambiguities" class="mono ml-1 px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px]">0</span>
+        </button>
+        <button id="sub-btn-email" onclick="switchSubView('email')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
+          Clarification Email (EN / 中文)
+        </button>
+        <button id="sub-btn-spec" onclick="switchSubView('spec')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
+          Unified Master Spec
+        </button>
+        <button id="sub-btn-trace" onclick="switchSubView('trace')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
+          4-Agent Trace
+        </button>
+      </div>
+
+      <!-- Subview 1: Conflicts Register -->
+      <div id="subview-conflicts" class="subview active space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-1.5" id="conflict-filters">
+            <button onclick="setConflictFilter('all')" data-filter="all" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-sky-700 text-white">All</button>
+            <button onclick="setConflictFilter('open')" data-filter="open" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600">Open</button>
+            <button onclick="setConflictFilter('high')" data-filter="high" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600">High Severity</button>
+            <button onclick="setConflictFilter('resolved')" data-filter="resolved" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600">Resolved</button>
+          </div>
+          <span class="text-xs text-slate-500">Click <strong>Resolve Conflict</strong> on any card to record a decision &amp; update the risk score.</span>
+        </div>
+        <div id="conflicts-list" class="space-y-4"></div>
+      </div>
+
+      <!-- Subview 2: Ambiguities -->
+      <div id="subview-ambiguities" class="subview space-y-3">
+        <div id="ambiguities-list" class="space-y-3"></div>
+      </div>
+
+      <!-- Subview 3: Bilingual Clarification Email -->
+      <div id="subview-email" class="subview">
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Ready-to-Send Client Clarification</span>
+              <h3 id="email-subject" class="text-base font-bold text-slate-900 mt-0.5"></h3>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="flex bg-slate-100 p-1 rounded-lg">
+                <button id="email-lang-en" onclick="setEmailLang('en')" class="px-3 py-1 rounded-md text-xs font-bold bg-white shadow-xs text-slate-900">English</button>
+                <button id="email-lang-zh" onclick="setEmailLang('zh')" class="px-3 py-1 rounded-md text-xs font-bold text-slate-500">中文</button>
+              </div>
+              <button onclick="copyClarificationEmail()" class="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer">
+                Copy Email
+              </button>
+            </div>
+          </div>
+
+          <pre id="email-body" class="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-5"></pre>
+
+          <div>
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Decision Checklist</h4>
+            <ul id="email-checklist" class="list-disc pl-5 text-sm text-slate-700 space-y-1.5"></ul>
+          </div>
+
+          <!-- Formal Bilingual Contract Amendment Addendum (补充协议) -->
+          <div class="pt-4 border-t border-slate-200">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Contract Amendment Addendum (补充协议)</h4>
+                <p class="text-xs text-slate-500 mt-0.5">Codifies your resolved decisions &amp; recommended overrides into formal EN + 中文 clauses.</p>
+              </div>
+              <button id="btn-gen-addendum" onclick="generateAmendmentAddendum()"
+                      class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer">
+                Generate Binding Addendum (EN / 中文)
+              </button>
+            </div>
+            <div id="addendum-box" class="hidden mt-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span id="addendum-title" class="text-xs font-bold text-slate-800"></span>
+                <button onclick="copyAddendum()" class="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                  Copy Full Bilingual Addendum
+                </button>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <pre id="addendum-en" class="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-80 overflow-y-auto"></pre>
+                <pre id="addendum-zh" class="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-80 overflow-y-auto"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subview 4: Unified Master Spec -->
+      <div id="subview-spec" class="subview">
+        <div id="unified-spec-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+
+      <!-- Subview 5: 4-Agent Execution Trace -->
+      <div id="subview-trace" class="subview">
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4">4-Agent Execution Telemetry</h3>
+          <div id="agent-trace-table" class="space-y-3"></div>
         </div>
       </div>
     </div>
+  </section>
 
-    <p class="text-center text-[12px] text-[#94A3B8] mt-4">Processing locally via LM Studio — results appear when complete.</p>
-  </div>
-</section>
-
-<!-- ══ SCREEN 3 · RESULTS ══ -->
-<section class="view" data-view="results">
-
-  <!-- Header + export -->
-  <div class="flex items-start justify-between gap-6 flex-wrap mb-8">
-    <div>
-      <div class="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#0369A1] mb-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-[#0369A1]"></span> Analysis complete
+  <!-- ════════════════ VIEW 4: SESSION ARCHIVE ════════════════ -->
+  <section id="view-archive" class="view">
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">Session Audit Archive</h2>
+          <p class="text-xs text-slate-500">Saved audits and persisted conflict resolutions for this browser session.</p>
+        </div>
+        <button onclick="refreshArchive()" class="text-xs font-semibold text-sky-700 hover:underline">Refresh</button>
       </div>
-      <h2 id="result-title" class="font-extrabold text-[30px] text-[#0F172A] leading-[1.1]" style="letter-spacing:-0.015em">Analysis Result</h2>
-      <div id="result-meta-strip" class="mt-2 flex items-center flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-[#64748B]"></div>
-    </div>
-    <div class="flex items-center gap-2 flex-wrap">
-      <button class="h-9 px-3 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#334155] hover:bg-[#F1F5F9] t flex items-center gap-1.5">
-        <span class="h-4 w-4" data-icon="i-share"></span> Share
-      </button>
-      <div class="h-5 w-px bg-[#E2E8F0] mx-0.5"></div>
-      <button id="download-btn" class="h-9 px-3.5 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#334155] hover:bg-[#F1F5F9] t flex items-center gap-1.5">
-        <span class="h-4 w-4" data-icon="i-download"></span> JSON
-      </button>
-      <button id="download-pdf-btn" class="h-9 px-3.5 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#334155] hover:bg-[#F1F5F9] t flex items-center gap-1.5">
-        <span class="h-4 w-4" data-icon="i-download"></span> PDF
-      </button>
-      <button id="download-docx-btn" class="h-9 px-4 rounded-[8px] bg-[#0F172A] text-white text-[12.5px] font-semibold hover:bg-[#1E293B] t flex items-center gap-1.5">
-        <span class="h-4 w-4" data-icon="i-download"></span> DOCX
-      </button>
-      <button id="reset-btn" class="h-9 px-3 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#64748B] hover:bg-[#F1F5F9] t">
-        Start over
-      </button>
-      <button id="load-another-btn" style="display:none" class="h-9 px-3 rounded-[8px] border border-[#E2E8F0] text-[12.5px] font-semibold text-[#64748B] hover:bg-[#F1F5F9] t">
-        Load another
-      </button>
-    </div>
-  </div>
-
-  <!-- Stats strip -->
-  <div id="stats-strip" class="grid grid-cols-4 bg-white border border-[#E2E8F0] rounded-[14px] overflow-hidden mb-8" style="display:none"></div>
-
-  <!-- Dynamic content -->
-  <div id="meta-content"></div>
-  <div id="parsed-content"></div>
-</section>
-
-<!-- ══ SCREEN 4 · ARCHIVE ══ -->
-<section class="view" data-view="archive">
-  <div class="flex items-end justify-between gap-4 mb-6 flex-wrap">
-    <div>
-      <div class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#64748B] mb-2">
-        <span class="h-3.5 w-3.5" data-icon="i-folder"></span> Archive
+      <div id="archive-list" class="divide-y divide-slate-100">
+        <div class="p-12 text-center text-sm text-slate-400">No archived audits yet.</div>
       </div>
-      <h2 class="font-extrabold text-[30px] text-[#0F172A] leading-[1.1]" style="letter-spacing:-0.015em">Previous analyses</h2>
-      <p id="archive-count" class="text-[13.5px] text-[#64748B] mt-1.5">Loading…</p>
     </div>
-    <div class="flex items-center gap-2">
-      <div class="flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[8px] px-3 h-10 w-[260px] t hover:border-[#CBD5E1]">
-        <span class="h-4 w-4 text-[#94A3B8]" data-icon="i-search"></span>
-        <input id="archive-search" oninput="filterArchive()" class="bg-transparent text-[13px] outline-none flex-1 placeholder:text-[#94A3B8]" placeholder="Filter by name or status…">
-      </div>
-      <button onclick="go('upload')" class="h-10 px-4 rounded-[8px] bg-[#0369A1] text-white text-[13px] font-semibold hover:bg-[#075985] t flex items-center gap-2">
-        <span class="h-4 w-4" data-icon="i-upload"></span> New analysis
-      </button>
-    </div>
-  </div>
-
-  <div class="bg-white border border-[#E2E8F0] rounded-[14px] overflow-hidden">
-    <div class="ar-head">
-      <div>Project</div>
-      <div>Files</div>
-      <div>Conflicts</div>
-      <div>Status</div>
-      <div>Last run</div>
-      <div></div>
-    </div>
-    <div id="archive-grid" class="divide-y divide-[#E2E8F0]"></div>
-    <div id="archive-empty-state" style="display:none" class="archive-empty">
-      <div class="ar-empty-icon">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>
-      </div>
-      <div class="text-[15px] font-bold text-[#334155]">No analyses yet</div>
-      <div class="text-[13px] text-[#94A3B8] max-w-[320px] leading-relaxed">Once you run your first document analysis it'll appear here, ready to reload or re-export.</div>
-      <button onclick="go('upload')" class="mt-4 h-9 px-4 rounded-[8px] bg-[#0369A1] text-white text-[13px] font-semibold hover:bg-[#075985] t">
-        Start your first analysis
-      </button>
-    </div>
-  </div>
-</section>
-
+  </section>
 </main>
 
-<script>
-// Session ID — persists across page reloads, scopes the archive to this browser
-if (!localStorage.getItem('nd_session_id')) {
-    localStorage.setItem('nd_session_id', crypto.randomUUID())
-}
-const SESSION_ID = localStorage.getItem('nd_session_id')
-
-/* ── Icon hydration ── */
-document.querySelectorAll('[data-icon]').forEach(slot => {
-  const tpl = document.getElementById(slot.dataset.icon);
-  if (!tpl) return;
-  const svg = tpl.content.firstElementChild.cloneNode(true);
-  svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%');
-  svg.classList.add('block');
-  slot.innerHTML = ''; slot.appendChild(svg);
-});
-
-/* ── View + Tab switcher ── */
-const views    = document.querySelectorAll('.view');
-const stateBtns = document.querySelectorAll('[data-state]');
-const navTabs   = document.querySelectorAll('.nav-tab');
-
-function go(name) {
-  views.forEach(v => v.classList.toggle('active', v.dataset.view === name));
-  stateBtns.forEach(b => b.setAttribute('aria-current', b.dataset.state === name ? 'true' : 'false'));
-  const activeTab = name === 'archive' ? 'archive' : 'upload';
-  navTabs.forEach(b => b.classList.toggle('tab-active', b.dataset.tab === activeTab));
-  if (name === 'upload') {
-    const bc = document.getElementById('breadcrumb-project');
-    if (bc) bc.textContent = 'New Analysis';
-  }
-  if (name !== 'results') {
-    const td = document.getElementById('token-display');
-    if (td) td.classList.add('hidden');
-  }
-  const pill = document.getElementById('progress-pill');
-  if (pill) pill.classList.toggle('pill-visible', pipelineRunning && name !== 'processing');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (name === 'archive') loadArchiveList();
-}
-
-stateBtns.forEach(b => b.addEventListener('click', () => go(b.dataset.state)));
-navTabs.forEach(b => b.addEventListener('click', () => {
-  const target = b.dataset.tab === 'archive' ? 'archive' : 'upload';
-  if (target === 'upload') allArchiveFiles = [];
-  go(target);
-}));
-go('upload');
-
-/* ── Drag and Drop ── */
-const dz = document.getElementById('drop-zone');
-if (dz) {
-  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('ring-2', 'ring-[#0369A1]'); });
-  dz.addEventListener('dragleave', e => { e.preventDefault(); dz.classList.remove('ring-2', 'ring-[#0369A1]'); });
-  dz.addEventListener('drop', e => {
-    e.preventDefault();
-    dz.classList.remove('ring-2', 'ring-[#0369A1]');
-    if (e.dataTransfer.files.length > 0) {
-      document.getElementById('file-input').files = e.dataTransfer.files;
-      renderStagedFiles(e.dataTransfer.files);
-    }
-  });
-}
-
-document.getElementById('file-input').addEventListener('change', e => {
-  renderStagedFiles(e.target.files);
-});
-
-function renderStagedFiles(files) {
-  const container = document.getElementById('staged-files-container');
-  const list = document.getElementById('staged-files-list');
-  const countEl = document.getElementById('staged-count');
-  if (!files || files.length === 0) { container.style.display = 'none'; return; }
-  const count = files.length;
-  countEl.innerHTML = `${count} file${count > 1 ? 's' : ''} staged <span class="text-[#64748B] font-normal">· ready to analyze</span>`;
-  list.innerHTML = Array.from(files).map(f => {
-    const ext = f.name.split('.').pop().toUpperCase();
-    const size = f.size > 1024*1024 ? (f.size/(1024*1024)).toFixed(1)+' MB' : Math.round(f.size/1024)+' KB';
-    return `<div class="px-5 py-3 flex items-center gap-3 hover:bg-[#F8FAFC] t">
-      <svg class="h-4 w-4 text-[#94A3B8] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <div class="flex-1 min-w-0">
-        <div class="text-[13px] font-semibold text-[#0F172A] truncate">${f.name}</div>
-        <div class="text-[11px] text-[#94A3B8] font-mono">${size} · ${ext}</div>
-      </div>
-      <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#0369A1] bg-[#DBEAFE] px-2 py-0.5 rounded">Ready</span>
-    </div>`;
-  }).join('');
-  container.style.display = 'block';
-}
-
-function clearAllFiles() {
-  document.getElementById('file-input').value = '';
-  document.getElementById('staged-files-container').style.display = 'none';
-}
-
-/* ── STATE ── */
-let currentRawData = null;
-let currentArchiveFilename = null;
-let allArchiveFiles = [];
-let archiveLoading = false;
-let viewerMode = false;
-let fileProgressState = [];
-let pipelineGhost = null;  // { phase: string } while running, null when done
-let pipelineRunning = false;
-
-function getProjectName() {
-  if (!currentRawData) return 'neuraldocs';
-  const metaName = currentRawData?.metadata?.project_name;
-  if (metaName) return metaName;
-  const doc = currentRawData.document_extended || currentRawData.document || {};
-  const ov = typeof doc.project_overview === 'string'
-    ? doc.project_overview
-    : (doc.project_overview?.text || '');
-  const first = ov.split(/[.!?]/)[0].trim().slice(0, 50);
-  return first || 'neuraldocs';
-}
-
-function slugify(name) {
-  return name.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '_').replace(/^_|_$/g, '').slice(0, 60) || 'neuraldocs';
-}
-
-/* ── PROGRESS VISUALIZATION ── */
-function initFileProgress(fileNames) {
-  fileProgressState = fileNames.map(name => ({ name, status: 'pending', tokens: 0 }));
-  const titleEl = document.getElementById('processing-title');
-  if (titleEl) titleEl.textContent = `Reading your ${fileNames.length} document${fileNames.length > 1 ? 's' : ''}…`;
-  const countEl = document.getElementById('file-count-display');
-  if (countEl) countEl.textContent = `${fileNames.length} file${fileNames.length > 1 ? 's' : ''}`;
-  renderFileProgress();
-  updateOverallProgress();
-  setPhase(0);
-}
-
-function updateFileProgress(fileName, status, tokens = 0) {
-  const file = fileProgressState.find(f => f.name === fileName);
-  if (file) { file.status = status; file.tokens = tokens; }
-  renderFileProgress();
-  updateOverallProgress();
-}
-
-function renderFileProgress() {
-  const container = document.getElementById('file-progress-list');
-  container.innerHTML = fileProgressState.map(f => {
-    const icon = f.status === 'done'
-      ? `<div class="fp-check"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></div>`
-      : f.status === 'processing'
-      ? `<div class="fp-spinner"></div>`
-      : `<div class="fp-dot"></div>`;
-    const tokens = f.status === 'done' ? `${f.tokens.toLocaleString()} tokens`
-                 : f.status === 'processing' ? 'processing…'
-                 : 'waiting';
-    return `<li class="fp-item ${f.status}">${icon}
-      <span class="fp-name${f.status === 'pending' ? ' muted' : ''}">${f.name}</span>
-      <span class="fp-tokens">${tokens}</span>
-    </li>`;
-  }).join('');
-}
-
-function updateOverallProgress() {
-  const total = fileProgressState.length;
-  const done  = fileProgressState.filter(f => f.status === 'done').length;
-  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
-
-  const bar = document.getElementById('overall-progress-bar');
-  if (bar) bar.style.width = percent + '%';
-
-  const ring = document.getElementById('progress-ring-circle');
-  if (ring) ring.style.strokeDashoffset = 213.6 - (213.6 * percent / 100);
-  const pct = document.getElementById('progress-ring-pct');
-  if (pct) pct.textContent = percent + '%';
-
-  const progressText = document.getElementById('progress-text');
-  if (progressText) progressText.textContent = `Files processed: ${done} / ${total}`;
-
-  const totalTokens = fileProgressState.reduce((sum, f) => sum + f.tokens, 0);
-  const tokenEl = document.getElementById('token-counter');
-  const sepEl = document.getElementById('token-sep');
-  if (tokenEl && totalTokens > 0) {
-    tokenEl.textContent = totalTokens.toLocaleString() + ' tokens';
-    if (sepEl) sepEl.style.display = '';
-  }
-
-  // Stepper phases are driven explicitly via setPhase() — not derived from scan %
-}
-
-/* ── PHASE STEPPER ── */
-function updateStepper(activePhase) {
-  document.querySelectorAll('.stepper-step').forEach((step, i) => {
-    step.classList.remove('complete', 'active', 'pending');
-    if (i < activePhase)       step.classList.add('complete');
-    else if (i === activePhase) step.classList.add('active');
-    else                        step.classList.add('pending');
-  });
-}
-
-function setPhase(phase) {
-  updateStepper(phase >= 4 ? 4 : phase);
-}
-
-function setPipelineGhost(phaseLabel) {
-  pipelineGhost = { phase: phaseLabel };
-  const pillPhase = document.getElementById('pill-phase');
-  if (pillPhase) pillPhase.textContent = phaseLabel;
-  const archiveView = document.querySelector('[data-view="archive"]');
-  if (archiveView && archiveView.classList.contains('active')) {
-    renderArchiveGrid(allArchiveFiles);
-  }
-}
-function clearPipelineGhost() {
-  pipelineRunning = false;
-  pipelineGhost = null;
-  allArchiveFiles = [];
-  archiveLoading = false;
-  const pill = document.getElementById('progress-pill');
-  if (pill) pill.classList.remove('pill-visible');
-  const archiveView = document.querySelector('[data-view="archive"]');
-  if (archiveView && archiveView.classList.contains('active')) {
-    renderArchiveGrid(allArchiveFiles);
-  }
-}
-
-/* ── CONFLICT MODAL ── */
-function closeConflictModal() {
-  document.getElementById('conflict-modal').style.display = 'none';
-}
-function closeModalOnOverlay(e) {
-  if (e.target === e.currentTarget) closeConflictModal();
-}
-
-function countUnresolvedConflicts(data) {
-  if (!data) return 0;
-  const doc = data.document_extended || data.document || {};
-  let count = 0;
-  for (const key of Object.keys(doc)) {
-    const val = doc[key];
-    if (Array.isArray(val)) {
-      val.forEach(item => {
-        if (item && item.has_conflict && !item.resolved) count++;
-      });
-    } else if (val && val.has_conflict && !val.resolved) {
-      count++;
-    }
-  }
-  return count;
-}
-
-function updateConflictBadge() {
-  const count = countUnresolvedConflicts(currentRawData);
-  const conflictStat = document.getElementById('conflict-count-stat');
-  if (conflictStat) {
-    conflictStat.textContent = count;
-    conflictStat.style.color = count > 0 ? '#B45309' : '#15803D';
-  }
-}
-
-function markConflictResolved() {
-  if (window._activeConflictEl) {
-    // Write resolved=true to currentRawData so state persists across tab switches
-    if (currentRawData) {
-      const doc = currentRawData.document_extended || currentRawData.document || {};
-      const key = window._activeConflictKey;
-      const idx = window._activeConflictIdx;
-      if (key !== undefined && key !== null) {
-        const field = doc[key];
-        if (Array.isArray(field) && idx !== undefined && idx !== null) {
-          if (field[idx]) field[idx].resolved = true;
-        } else if (field && typeof field === 'object') {
-          field.resolved = true;
-        }
-      }
-    }
-    window._activeConflictEl.style.display = 'none';
-    updateConflictBadge();
-    window._activeConflictEl = null;
-    window._activeConflictKey = null;
-    window._activeConflictIdx = null;
-    // Persist resolved state to archive JSON (fire-and-forget)
-    if (currentArchiveFilename && currentRawData) {
-      fetch(`/api/samples/${currentArchiveFilename}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'X-Session-Id': SESSION_ID },
-        body: JSON.stringify(currentRawData)
-      }).catch(e => console.warn('Could not persist resolved state:', e));
-    }
-  }
-  closeConflictModal();
-}
-
-/* ── FORM SUBMIT ── */
-document.getElementById('upload-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  viewerMode = false;
-
-  const files = document.getElementById('file-input').files;
-  if (!files || files.length === 0) { alert('Please select at least one file.'); return; }
-  const fileNames = Array.from(files).map(f => f.name);
-
-  initFileProgress(fileNames);
-  pipelineRunning = true;
-  go('processing');
-  setPhase(0);  // Parsing starts
-  setPipelineGhost('Parsing documents…');
-
-  const formData = new FormData();
-  for (let i = 0; i < files.length; i++) formData.append('files', files[i]);
-  formData.append('language', 'en');
-
-  // Phase-to-stepper mapping
-  const PHASE_TO_STEP = {
-    'Parsing files…': 0,
-    'Mapping documents…': 1,
-    'Reducing conflicts…': 2,
-    'Finalising…': 3
-  }
-
-  try {
-    const resp = await fetch('/generate_document', {
-      method: 'POST',
-      body: formData,
-      headers: { 'X-Session-Id': SESSION_ID }
-    });
-
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      clearPipelineGhost();
-      alert('Error: ' + (err.detail || 'Server error'));
-      go('upload');
-      return;
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      // SSE events are separated by double newline
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop();  // keep the incomplete trailing event
-
-      for (const part of parts) {
-        const lines = part.split('\n');
-        let eventType = '';
-        let eventData = '';
-
-        for (const line of lines) {
-          if (line.startsWith('event: ')) eventType = line.slice(7).trim();
-          else if (line.startsWith('data: ')) eventData = line.slice(6);
-        }
-
-        if (eventType === 'phase') {
-          setPhase(PHASE_TO_STEP[eventData] ?? 0);
-          setPipelineGhost(eventData);
-        } else if (eventType === 'file_progress') {
-          const { filename } = JSON.parse(eventData);
-          updateFileProgress(filename, 'done');
-        } else if (eventType === 'done') {
-          clearPipelineGhost();
-          const data = JSON.parse(eventData);
-          currentArchiveFilename = data._archive_filename || null;
-          allArchiveFiles = [];  // invalidate cache so archive reloads with new entry
-          showResult(data, false);
-          // Refresh archive badge count
-          try {
-            const ar = await fetch('/api/samples', { headers: { 'X-Session-Id': SESSION_ID } });
-            const arData = await ar.json();
-            const el = document.getElementById('archive-tab-count');
-            if (el) el.textContent = arData.count ?? 0;
-          } catch (_) {}
-          return;
-        } else if (eventType === 'error') {
-          clearPipelineGhost();
-          alert('Error: ' + eventData);
-          go('upload');
-          return;
-        }
-      }
-    }
-  } catch (err) {
-    clearPipelineGhost();
-    alert('Error: ' + err.message);
-    go('upload');
-  }
-});
-
-/* ── LOCAL JSON FILE PICKER ── */
-document.getElementById('json-file-input').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    try {
-      const data = JSON.parse(ev.target.result);
-      showResult(data, true, file.name);
-    } catch {
-      alert('Error: file is not valid JSON');
-    }
-  };
-  reader.readAsText(file, 'utf-8');
-});
-
-/* ── ARCHIVE BROWSER ── */
-async function loadArchiveList() {
-  if (allArchiveFiles.length > 0) { renderArchiveGrid(allArchiveFiles); return; }
-  if (archiveLoading) return;
-  archiveLoading = true;
-  const grid = document.getElementById('archive-grid');
-  const emptyState = document.getElementById('archive-empty-state');
-  grid.innerHTML = '';
-  if (pipelineGhost) {
-    emptyState.style.display = 'none';
-    renderArchiveGrid([]);
-  }
-  try {
-    const resp = await fetch('/api/samples', { headers: { 'X-Session-Id': SESSION_ID } });
-    const data = await resp.json();
-
-    if (!data.files || data.files.length === 0) {
-      grid.innerHTML = '';
-      if (!pipelineGhost) emptyState.style.display = '';
-      document.getElementById('archive-count').textContent = '0 analyses';
-      archiveLoading = false;
-      return;
-    }
-
-    document.getElementById('archive-count').textContent = `${data.count} documents`;
-    const countTabEl = document.getElementById('archive-tab-count');
-    if (countTabEl) countTabEl.textContent = data.count;
-
-    const BATCH = 20;
-    allArchiveFiles = [];
-    for (let i = 0; i < data.files.length; i += BATCH) {
-      const batch = data.files.slice(i, i + BATCH);
-      const results = await Promise.all(batch.map(name =>
-        fetch(`/api/samples/${name}`, { headers: { 'X-Session-Id': SESSION_ID } })
-          .then(r => r.json())
-          .then(d => ({
-            name,
-            projectName: (d.metadata && d.metadata.project_name) || null,
-            overview: (d.document && d.document.project_overview)
-              ? (typeof d.document.project_overview === 'string' ? d.document.project_overview : d.document.project_overview.text || '').slice(0, 60)
-              : '',
-            conflicts: (d.metadata && d.metadata.conflicts_found) || 0,
-            tokens: (d.metadata && d.metadata.total_tokens) || 0,
-            duration: (d.metadata && d.metadata.duration_ms) || 0,
-            ts: (d.metadata && d.metadata.created_at) || null,
-          }))
-          .catch(() => ({ name, overview: '', conflicts: 0, tokens: 0, duration: 0, ts: null }))
-      ));
-      allArchiveFiles.push(...results);
-    }
-    renderArchiveGrid(allArchiveFiles);
-    archiveLoading = false;
-  } catch (err) {
-    archiveLoading = false;
-    grid.innerHTML = '';
-    if (!pipelineGhost) emptyState.style.display = '';
-    document.getElementById('archive-count').textContent = 'Failed to load archive';
-  }
-}
-
-function renderArchiveGrid(files) {
-  const grid = document.getElementById('archive-grid');
-  const emptyState = document.getElementById('archive-empty-state');
-
-  const ghostHtml = pipelineGhost ? `
-    <div class="ar-row-item" style="background:#EFF6FF;border-left:3px solid #3B82F6;">
+<!-- ── SLIDE-OVER DRAWER: RESOLVE CONFLICT ── -->
+<div id="resolve-drawer" class="drawer-backdrop" onclick="if(event.target===this) closeResolveDrawer()">
+  <div class="drawer-panel">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-white shrink-0">
       <div>
-        <div style="font-size:13.5px;font-weight:700;color:#1D4ED8;display:flex;align-items:center;gap:8px;">
-          <span style="width:10px;height:10px;border-radius:50%;border:2px solid #BFDBFE;border-top-color:#3B82F6;display:inline-block;animation:spin360 0.8s linear infinite;flex-shrink:0"></span>
-          New analysis
-        </div>
-        <div style="font-size:11.5px;color:#3B82F6;margin-top:2px">${pipelineGhost.phase}</div>
+        <span id="rd-badge" class="mono text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-red-100 text-red-800">C-01</span>
+        <h3 id="rd-title" class="text-base sm:text-lg font-extrabold text-slate-900 mt-1">Resolve Conflict</h3>
       </div>
-      <div style="font-size:13px;font-family:'JetBrains Mono',monospace;color:#94A3B8">—</div>
-      <div><span style="font-size:11px;font-weight:700;background:#DBEAFE;color:#1D4ED8;padding:3px 8px;border-radius:4px">In Progress</span></div>
-      <div style="font-size:11.5px;color:#3B82F6;font-weight:600">Running</div>
-      <div style="font-size:12px;color:#94A3B8">Just now</div>
-      <div></div>
-    </div>` : '';
+      <button type="button" onclick="closeResolveDrawer()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none cursor-pointer">&times;</button>
+    </div>
 
-  if (!files.length && !pipelineGhost) {
-    grid.innerHTML = '';
-    emptyState.style.display = '';
+    <div class="p-5 sm:p-6 space-y-4 flex-1 overflow-y-auto">
+      <p id="rd-explanation" class="text-xs sm:text-sm text-slate-600 leading-relaxed"></p>
+
+      <div>
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Pick Authoritative Position from Evidence</div>
+        <div id="rd-options" class="space-y-2"></div>
+      </div>
+
+      <div>
+        <label for="rd-custom-input" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Final Decision / Resolution Note</label>
+        <textarea id="rd-custom-input" rows="3" class="w-full rounded-xl border border-slate-300 p-3 text-sm text-slate-800 focus:outline-none focus:border-sky-600"
+                  placeholder="Enter the confirmed governing term or click an evidence option above…"></textarea>
+      </div>
+    </div>
+
+    <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
+      <button type="button" onclick="closeResolveDrawer()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer">Cancel</button>
+      <button type="button" onclick="confirmResolveConflict()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer">
+        Confirm &amp; Persist Resolution
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── SLIDE-OVER DRAWER: PROVIDER / MODEL SETTINGS ── -->
+<div id="settings-drawer" class="drawer-backdrop" onclick="if(event.target===this) closeSettingsDrawer()">
+  <form class="drawer-panel" onsubmit="event.preventDefault(); saveSettings();">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-start justify-between bg-white shrink-0">
+      <div>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Swappable Model Architecture</span>
+        <h3 class="text-lg font-extrabold text-slate-900 mt-0.5">LLM Provider Settings</h3>
+      </div>
+      <button type="button" onclick="closeSettingsDrawer()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none cursor-pointer">&times;</button>
+    </div>
+
+    <div class="p-6 space-y-4 flex-1 overflow-y-auto text-sm">
+      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+        Server default loaded from <span class="mono font-semibold">.env</span>:
+        <strong id="server-default-summary" class="text-slate-900 block mt-1"></strong>
+      </div>
+
+      <div>
+        <label for="set-provider" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Override Provider (Optional)</label>
+        <select id="set-provider" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
+          <option value="">Use server default (.env)</option>
+          <option value="gemini">Google Gemini API (gemini-4-hydrogen)</option>
+          <option value="groq">GroqCloud (llama-3.3-70b-versatile)</option>
+          <option value="deepseek">DeepSeek API (deepseek-chat)</option>
+          <option value="openrouter">OpenRouter (qwen-2.5-72b:free)</option>
+          <option value="openai_compat">Custom OpenAI-Compatible</option>
+          <option value="local">Local Server (LM Studio / Ollama)</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="set-model" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Model Name Override</label>
+        <input id="set-model" type="text" placeholder="e.g. gemini-4-hydrogen or gemini-3.5-flash-lite"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
+      </div>
+
+      <div>
+        <label for="set-apikey" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Session API Key Override (Memory Only)</label>
+        <input id="set-apikey" type="password" autocomplete="off" placeholder="Leave blank to use server .env key"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
+        <p class="text-[11px] text-slate-400 mt-1">Sent only via request header; never saved to disk or server logs.</p>
+      </div>
+
+      <div>
+        <label for="set-baseurl" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Custom Base URL (Optional)</label>
+        <input id="set-baseurl" type="text" placeholder="e.g. http://localhost:1234/v1"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
+      </div>
+    </div>
+
+    <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-between shrink-0">
+      <button type="button" onclick="resetSettings()" class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer">Reset to .env</button>
+      <button type="submit" class="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer">Apply Settings</button>
+    </div>
+  </form>
+</div>
+
+<!-- Toast notification -->
+<div id="toast" class="fixed bottom-6 right-6 z-70 hidden px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg"></div>
+
+<script>
+// ── STATE ────────────────────────────────────────────────────────────────────
+let selectedFiles = [];          // [{ file: File, rank: number }]
+let currentAuditData = null;     // Full CrossCheck v2 AuditResult dict
+let currentArchiveFilename = null;
+let currentConflictFilter = 'all';
+let currentEmailLang = 'en';
+let resolvingConflictIndex = null;
+let serverConfig = null;
+let clientOverrides = { provider: '', model: '', apiKey: '', baseUrl: '' };
+
+function getSessionId() {
+  let sid = localStorage.getItem('crosscheck_session_id');
+  if (!sid || !/^[a-f0-9-]{36}$/.test(sid)) {
+    sid = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+    localStorage.setItem('crosscheck_session_id', sid);
+  }
+  return sid;
+}
+
+function buildRequestHeaders(extra = {}) {
+  const h = { 'X-Session-Id': getSessionId(), ...extra };
+  if (clientOverrides.provider) h['X-LLM-Provider'] = clientOverrides.provider;
+  if (clientOverrides.model)    h['X-LLM-Model']    = clientOverrides.model;
+  if (clientOverrides.apiKey)   h['X-LLM-Api-Key']  = clientOverrides.apiKey;
+  if (clientOverrides.baseUrl)  h['X-LLM-Base-Url'] = clientOverrides.baseUrl;
+  return h;
+}
+
+function escHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+function showError(msg) {
+  document.getElementById('error-text').textContent = msg;
+  document.getElementById('error-banner').classList.remove('hidden');
+}
+
+function hideError() {
+  document.getElementById('error-banner').classList.add('hidden');
+}
+
+// ── NAVIGATION ───────────────────────────────────────────────────────────────
+function switchView(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  const target = document.getElementById('view-' + name);
+  if (target) target.classList.add('active');
+
+  ['upload', 'report', 'archive'].forEach(tab => {
+    const btn = document.getElementById('nav-' + tab);
+    if (!btn) return;
+    if (tab === name) {
+      btn.className = 'nav-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-white text-slate-900 shadow-xs flex items-center gap-1.5';
+    } else {
+      btn.className = 'nav-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition text-slate-500 hover:text-slate-800 flex items-center gap-1.5';
+    }
+  });
+
+  if (name === 'archive') refreshArchive();
+}
+
+function switchSubView(name) {
+  document.querySelectorAll('.subview').forEach(v => v.classList.remove('active'));
+  document.getElementById('subview-' + name)?.classList.add('active');
+  ['conflicts', 'ambiguities', 'email', 'spec', 'trace'].forEach(k => {
+    const btn = document.getElementById('sub-btn-' + k);
+    if (!btn) return;
+    btn.className = k === name
+      ? 'sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition bg-slate-900 text-white'
+      : 'sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70';
+  });
+}
+
+// ── INITIAL LOAD: CONFIG, DEMO BUNDLES, ARCHIVE ──────────────────────────────
+async function initApp() {
+  await Promise.all([loadConfig(), loadDemoBundles(), loadBenchmarkSummary(), refreshArchive()]);
+}
+
+async function loadBenchmarkSummary() {
+  try {
+    const resp = await fetch('/api/benchmark/summary');
+    const data = await resp.json();
+    if (!data.available) return;
+    document.getElementById('benchmark-card').classList.remove('hidden');
+    document.getElementById('bench-grounding').textContent = `${Math.round((data.quote_grounding_accuracy || 0) * 100)}%`;
+    document.getElementById('bench-recall').textContent = `${Math.round((data.category_recall || 0) * 100)}%`;
+    document.getElementById('bench-fp').textContent = String(data.control_false_positives ?? 0);
+    document.getElementById('bench-maxchars').textContent = `${Math.round((data.max_bundle_chars || 0) / 1000)}k chars`;
+    document.getElementById('bench-updated').textContent = `${data.bundles_count || 0} bundles verified`;
+  } catch (_) {}
+}
+
+async function loadConfig() {
+  try {
+    const resp = await fetch('/api/config');
+    serverConfig = await resp.json();
+    updateProviderBadge();
+  } catch (e) {
+    document.getElementById('provider-label').textContent = 'Config error';
+  }
+}
+
+function updateProviderBadge() {
+  const provider = clientOverrides.provider || serverConfig?.provider || 'gemini';
+  const model = clientOverrides.model || serverConfig?.model || 'gemini-4-hydrogen';
+  const configured = Boolean(clientOverrides.apiKey || serverConfig?.configured);
+  document.getElementById('provider-label').textContent = `${provider} · ${model}`;
+  const dot = document.getElementById('provider-dot');
+  dot.className = configured
+    ? 'w-2 h-2 rounded-full bg-emerald-500'
+    : 'w-2 h-2 rounded-full bg-amber-500';
+  if (serverConfig) {
+    document.getElementById('server-default-summary').textContent =
+      `${serverConfig.provider_label} (${serverConfig.model}) — ${serverConfig.configured ? 'Key Configured ✓' : 'No Key in .env'}`;
+  }
+}
+
+async function loadDemoBundles() {
+  const container = document.getElementById('demo-bundles-list');
+  try {
+    const resp = await fetch('/api/demo-bundles');
+    const data = await resp.json();
+    const bundles = data.bundles || [];
+    if (!bundles.length) {
+      container.innerHTML = '<p class="text-xs text-slate-400">No demo bundles found.</p>';
+      return;
+    }
+    container.innerHTML = bundles.map(b => {
+      const langs = (b.languages || []).map(l =>
+        `<span class="mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase font-semibold">${escHtml(l)}</span>`
+      ).join(' ');
+      const isControl = (b.expected_conflict_categories || []).length === 0;
+      const badge = isControl
+        ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">Zero-Conflict Control</span>`
+        : `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">${b.files.length} Files · Conflicts</span>`;
+      return `
+        <div class="p-4 rounded-xl border border-slate-200 hover:border-sky-300 bg-slate-50/50 transition">
+          <div class="flex items-start justify-between gap-2 mb-1.5">
+            <h3 class="text-xs font-extrabold text-slate-900 leading-snug">${escHtml(b.title)}</h3>
+            ${badge}
+          </div>
+          <p class="text-[11.5px] text-slate-600 leading-relaxed mb-3">${escHtml(b.description)}</p>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-1">${langs}</div>
+            <button onclick="runDemoBundle('${escHtml(b.id)}')"
+                    class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-sky-700 text-white text-[11px] font-bold transition cursor-pointer shrink-0">
+              Run Audit &rarr;
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    container.innerHTML = `<p class="text-xs text-red-500">Failed to load demo bundles.</p>`;
+  }
+}
+
+// ── FILE UPLOAD & PRECEDENCE QUEUE ───────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  addFiles(Array.from(e.dataTransfer.files));
+});
+fileInput.addEventListener('change', e => {
+  addFiles(Array.from(e.target.files));
+  fileInput.value = '';
+});
+
+function inferDefaultRank(name) {
+  const n = name.toLowerCase();
+  if (/contract|agreement|msa|договор|шарт|合同|协议/.test(n)) return 1;
+  if (/sow|statement|тз|工作说明/.test(n)) return 2;
+  if (/spec|srs|prd|arch|规格|架构/.test(n)) return 3;
+  if (/proposal|quote|方案|报价|\.(py|js|ts|java|json|yaml)$/.test(n)) return 4;
+  return 5;
+}
+
+function addFiles(files) {
+  for (const f of files) {
+    if (selectedFiles.length >= 10) break;
+    if (!selectedFiles.some(item => item.file.name === f.name && item.file.size === f.size)) {
+      selectedFiles.push({ file: f, rank: inferDefaultRank(f.name) });
+    }
+  }
+  renderFileQueue();
+}
+
+function removeFile(idx) {
+  selectedFiles.splice(idx, 1);
+  renderFileQueue();
+}
+
+function clearFiles() {
+  selectedFiles = [];
+  renderFileQueue();
+}
+
+function updateFileRank(idx, val) {
+  selectedFiles[idx].rank = parseInt(val, 10) || 3;
+}
+
+function renderFileQueue() {
+  const wrap = document.getElementById('file-queue-wrap');
+  const list = document.getElementById('file-queue');
+  if (!selectedFiles.length) {
+    wrap.classList.add('hidden');
     return;
   }
-  emptyState.style.display = 'none';
-  grid.innerHTML = ghostHtml + files.map(f => `
-    <div class="ar-row-item" onclick="loadSampleByName('${f.name}')">
-      <div>
-        <div style="font-size:13.5px;font-weight:700;color:#0F172A">${f.projectName || f.name.replace(/\.json$/, '')}</div>
-        <div style="font-size:11.5px;color:#64748B;margin-top:2px">${f.name}</div>
+  wrap.classList.remove('hidden');
+  list.innerHTML = selectedFiles.map((item, idx) => `
+    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+      <div class="min-w-0 flex-1">
+        <div class="text-xs font-bold text-slate-800 truncate">${escHtml(item.file.name)}</div>
+        <div class="mono text-[10px] text-slate-400">${(item.file.size / 1024).toFixed(1)} KB</div>
       </div>
-      <div style="font-size:13px;font-family:'JetBrains Mono',monospace;color:#334155">${f.tokens ? Math.round(f.tokens/1000)+'k' : '—'}</div>
-      <div>${f.conflicts > 0
-        ? `<span style="font-size:11px;font-weight:700;background:#FEF3C7;color:#B45309;padding:3px 8px;border-radius:4px">${f.conflicts} active</span>`
-        : `<span style="font-size:11px;font-weight:700;background:#DCFCE7;color:#15803D;padding:3px 8px;border-radius:4px">None</span>`}</div>
-      <div style="font-size:11.5px;color:#15803D;font-weight:600;display:flex;align-items:center;gap:6px">
-        <span style="width:6px;height:6px;border-radius:50%;background:#15803D;display:inline-block"></span> Complete
-      </div>
-      <div style="font-size:12px;color:#64748B">${f.ts ? new Date(f.ts).toLocaleDateString() : 'Unknown'}</div>
-      <div style="color:#CBD5E1">→</div>
-    </div>`).join('');
+      <select onchange="updateFileRank(${idx}, this.value)"
+              class="text-[11px] font-semibold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-700">
+        <option value="1" ${item.rank === 1 ? 'selected' : ''}>#1 Contract (Highest)</option>
+        <option value="2" ${item.rank === 2 ? 'selected' : ''}>#2 SOW</option>
+        <option value="3" ${item.rank === 3 ? 'selected' : ''}>#3 Tech Spec</option>
+        <option value="4" ${item.rank === 4 ? 'selected' : ''}>#4 Proposal / Code</option>
+        <option value="5" ${item.rank === 5 ? 'selected' : ''}>#5 Chat / Notes</option>
+      </select>
+      <button onclick="removeFile(${idx})" class="text-slate-400 hover:text-red-600 px-1.5 text-base leading-none">&times;</button>
+    </div>
+  `).join('');
 }
 
-function filterArchive() {
-  const q = document.getElementById('archive-search').value.toLowerCase();
-  const filtered = allArchiveFiles.filter(f =>
-    f.name.toLowerCase().includes(q) || f.overview.toLowerCase().includes(q)
+// ── SSE STREAMING AUDIT RUNNERS ──────────────────────────────────────────────
+function resetProgressUI() {
+  hideError();
+  document.getElementById('progress-headline').textContent = 'Parsing multilingual documents…';
+  document.getElementById('file-progress-wrap').classList.add('hidden');
+  document.getElementById('file-progress-bar').style.width = '5%';
+  document.getElementById('live-trace-log').innerHTML = '<div>→ Starting 4-Agent CrossCheck audit…</div>';
+  for (let i = 1; i <= 4; i++) {
+    const el = document.getElementById('step-agent-' + i);
+    el.className = 'stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50';
+    el.querySelector('.node-dot').className = 'node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center';
+  }
+  switchView('progress');
+}
+
+function setActiveAgentStep(stepNum) {
+  for (let i = 1; i <= 4; i++) {
+    const el = document.getElementById('step-agent-' + i);
+    const dot = el.querySelector('.node-dot');
+    if (i < stepNum) {
+      el.className = 'stepper-node p-3 rounded-xl border border-emerald-200 bg-emerald-50/60';
+      dot.className = 'node-dot relative w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center';
+      dot.textContent = '✓';
+    } else if (i === stepNum) {
+      el.className = 'stepper-node active p-3 rounded-xl border border-sky-300 bg-sky-50';
+      dot.className = 'node-dot relative w-5 h-5 rounded-full bg-sky-700 text-white text-[10px] font-bold flex items-center justify-center';
+      dot.textContent = String(i);
+    } else {
+      el.className = 'stepper-node p-3 rounded-xl border border-slate-200 bg-slate-50';
+      dot.className = 'node-dot relative w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center';
+      dot.textContent = String(i);
+    }
+  }
+}
+
+function appendTraceLine(text, colorClass = 'text-slate-300') {
+  const log = document.getElementById('live-trace-log');
+  const div = document.createElement('div');
+  div.className = colorClass;
+  div.textContent = text;
+  log.appendChild(div);
+}
+
+async function consumeAuditStream(response) {
+  if (!response.ok) {
+    let msg = `HTTP ${response.status}`;
+    try { const err = await response.json(); msg = err.detail || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() || '';
+
+    for (const block of blocks) {
+      if (!block.trim()) continue;
+      let eventType = 'message';
+      let eventData = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) eventType = line.slice(6).trim();
+        else if (line.startsWith('data:')) eventData += line.slice(5).trim();
+      }
+
+      if (eventType === 'phase') {
+        document.getElementById('progress-headline').textContent = eventData;
+        appendTraceLine(`• ${eventData}`);
+        if (eventData.includes('Agent 1')) setActiveAgentStep(1);
+        else if (eventData.includes('Agent 2')) setActiveAgentStep(2);
+        else if (eventData.includes('Agent 3')) setActiveAgentStep(3);
+        else if (eventData.includes('Agent 4')) setActiveAgentStep(4);
+      } else if (eventType === 'file_progress') {
+        const fp = JSON.parse(eventData);
+        document.getElementById('file-progress-wrap').classList.remove('hidden');
+        document.getElementById('file-progress-label').textContent = `Extracted: ${fp.filename}`;
+        document.getElementById('file-progress-count').textContent = `${fp.done} / ${fp.total}`;
+        document.getElementById('file-progress-bar').style.width = `${Math.round((fp.done / Math.max(fp.total, 1)) * 100)}%`;
+      } else if (eventType === 'agent_trace') {
+        const st = JSON.parse(eventData);
+        appendTraceLine(`✓ ${st.agent} (${st.duration_ms}ms, ${st.tokens} tok): ${st.summary}`, 'text-emerald-400');
+      } else if (eventType === 'error') {
+        throw new Error(eventData);
+      } else if (eventType === 'done') {
+        setActiveAgentStep(5);
+        const result = JSON.parse(eventData);
+        currentArchiveFilename = result._archive_filename || null;
+        renderAuditReport(result);
+        switchSubView('conflicts');
+        refreshArchive();
+        switchView('report');
+        showToast('CrossCheck audit complete');
+      }
+    }
+  }
+}
+
+async function startUploadedAudit() {
+  if (!selectedFiles.length) return;
+  resetProgressUI();
+  try {
+    // Route single .zip bundle cleanly to /api/audit/zip
+    if (selectedFiles.length === 1 && selectedFiles[0].file.name.toLowerCase().endsWith('.zip')) {
+      const fd = new FormData();
+      fd.append('archive', selectedFiles[0].file);
+      const resp = await fetch('/api/audit/zip', {
+        method: 'POST',
+        headers: buildRequestHeaders(),
+        body: fd,
+      });
+      await consumeAuditStream(resp);
+      return;
+    }
+
+    const fd = new FormData();
+    const precedence = {};
+    for (const item of selectedFiles) {
+      fd.append('files', item.file);
+      precedence[item.file.name] = item.rank;
+    }
+    fd.append('precedence', JSON.stringify(precedence));
+    const resp = await fetch('/api/audit', {
+      method: 'POST',
+      headers: buildRequestHeaders(),
+      body: fd,
+    });
+    await consumeAuditStream(resp);
+  } catch (e) {
+    switchView('upload');
+    showError(e.message || String(e));
+  }
+}
+
+async function runDemoBundle(bundleId) {
+  resetProgressUI();
+  try {
+    const resp = await fetch(`/api/audit/demo/${encodeURIComponent(bundleId)}`, {
+      method: 'POST',
+      headers: buildRequestHeaders(),
+    });
+    await consumeAuditStream(resp);
+  } catch (e) {
+    switchView('upload');
+    showError(e.message || String(e));
+  }
+}
+
+// ── RENDER AUDIT REPORT ──────────────────────────────────────────────────────
+function recalcLocalRiskScore(data) {
+  const conflicts = data.conflicts || [];
+  const ambs = data.missing_and_ambiguous || [];
+  let score = 0;
+  let high = 0, med = 0, low = 0, openTotal = 0;
+  for (const c of conflicts) {
+    if (c.resolved) continue;
+    openTotal++;
+    if (c.severity === 'high') { score += 22; high++; }
+    else if (c.severity === 'medium') { score += 11; med++; }
+    else { score += 5; low++; }
+  }
+  for (const a of ambs) {
+    if (a.severity === 'high') score += 8;
+    else if (a.severity === 'medium') score += 5;
+    else score += 2;
+  }
+  score = Math.min(100, score);
+  const level = score >= 70 ? 'critical' : score >= 45 ? 'high' : score >= 20 ? 'medium' : 'low';
+  data.audit_summary = data.audit_summary || {};
+  data.audit_summary.risk_score = score;
+  data.audit_summary.risk_level = level;
+  data.audit_summary.conflict_counts = { high, medium: med, low, total: openTotal, ambiguities: ambs.length };
+}
+
+function renderAuditReport(data) {
+  currentAuditData = data;
+  lastAddendumData = null;
+  document.getElementById('addendum-box')?.classList.add('hidden');
+  document.getElementById('report-empty').classList.add('hidden');
+  document.getElementById('report-body').classList.remove('hidden');
+
+  recalcLocalRiskScore(data);
+
+  const summary = data.audit_summary || {};
+  const counts = summary.conflict_counts || {};
+  const meta = data.metadata || {};
+  const conflicts = data.conflicts || [];
+  const ambs = data.missing_and_ambiguous || [];
+
+  document.getElementById('rep-project-name').textContent = summary.project_name || 'CrossCheck Audit';
+  document.getElementById('rep-verdict').textContent = summary.executive_verdict || '';
+
+  // Risk badge colors
+  const lvl = (summary.risk_level || 'low').toLowerCase();
+  const rBadge = document.getElementById('rep-risk-badge');
+  const riskStyles = {
+    critical: 'bg-red-100 text-red-900 border border-red-300',
+    high:     'bg-red-50 text-red-800 border border-red-200',
+    medium:   'bg-amber-50 text-amber-800 border border-amber-200',
+    low:      'bg-emerald-50 text-emerald-800 border border-emerald-200',
+  };
+  rBadge.className = `text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${riskStyles[lvl] || riskStyles.low}`;
+  rBadge.textContent = `${lvl.toUpperCase()} RISK`;
+
+  const ratioPct = Math.round((meta.verified_quotes_ratio ?? 1) * 100);
+  document.getElementById('rep-grounding-badge').textContent =
+    `✓ ${ratioPct}% Quotes Grounded (${meta.verified_quotes_count ?? 0}/${meta.total_quotes_count ?? 0})`;
+  const configuredModel = clientOverrides.model || serverConfig?.model || '';
+  const servedModel = meta.model_name || '';
+  const failoverSuffix = configuredModel && servedModel && configuredModel !== servedModel ? ' (auto-failover)' : '';
+  document.getElementById('rep-model-badge').textContent = `${meta.provider || 'llm'} · ${servedModel}${failoverSuffix}`;
+
+  document.getElementById('kpi-risk-score').textContent = summary.risk_score ?? 0;
+  document.getElementById('kpi-conflicts').textContent = counts.total ?? conflicts.length;
+  document.getElementById('kpi-conflicts-sub').textContent = `${counts.high || 0} High · ${counts.medium || 0} Med · ${counts.low || 0} Low`;
+  document.getElementById('kpi-ambiguities').textContent = ambs.length;
+  document.getElementById('kpi-grounding').textContent = `${ratioPct}%`;
+  document.getElementById('kpi-grounding-sub').textContent = `${meta.verified_quotes_count ?? 0} of ${meta.total_quotes_count ?? 0} quotes verified`;
+
+  document.getElementById('tab-count-conflicts').textContent = conflicts.length;
+  document.getElementById('tab-count-ambiguities').textContent = ambs.length;
+
+  // Analyzed Documents Ribbon — sorted by authority precedence rank
+  const docs = [...(summary.documents_analyzed || [])].sort(
+    (a, b) => (a.precedence_rank ?? 9) - (b.precedence_rank ?? 9) || String(a.filename).localeCompare(String(b.filename))
   );
-  renderArchiveGrid(filtered);
+  document.getElementById('rep-docs-ribbon').innerHTML = docs.map(d => `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+      <span class="mono text-[10px] font-bold text-sky-800 bg-sky-100 px-1.5 rounded">#${d.precedence_rank}</span>
+      <span class="font-semibold text-slate-800">${escHtml(d.filename)}</span>
+      <span class="mono text-[10px] uppercase text-slate-500">${escHtml(d.detected_language)}</span>
+      <span class="text-[10px] text-slate-400">${escHtml(d.doc_type)}</span>
+    </span>
+  `).join('');
+
+  renderConflictsList();
+  renderAmbiguitiesList();
+  renderClarificationEmail();
+  renderUnifiedSpec();
+  renderAgentTrace();
+}
+
+function setConflictFilter(f) {
+  currentConflictFilter = f;
+  document.querySelectorAll('.cfilter').forEach(btn => {
+    btn.className = btn.dataset.filter === f
+      ? 'cfilter px-3 py-1 rounded-full text-xs font-semibold bg-sky-700 text-white'
+      : 'cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600';
+  });
+  renderConflictsList();
+}
+
+function renderConflictsList() {
+  const container = document.getElementById('conflicts-list');
+  const all = (currentAuditData?.conflicts || []).map((c, idx) => ({ c, idx }));
+  const filtered = all.filter(({ c }) => {
+    if (currentConflictFilter === 'open') return !c.resolved;
+    if (currentConflictFilter === 'resolved') return !!c.resolved;
+    if (currentConflictFilter === 'high') return c.severity === 'high' && !c.resolved;
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `
+      <div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-8 text-center">
+        <div class="text-emerald-700 font-extrabold text-base">No conflicts matching this filter</div>
+        <p class="text-xs text-emerald-700/80 mt-1">All checked clauses align cleanly across uploaded documents.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = filtered.map(({ c, idx }) => {
+    const sevClass = c.resolved
+      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+      : c.severity === 'high'
+        ? 'bg-red-100 text-red-800 border-red-200'
+        : c.severity === 'medium'
+          ? 'bg-amber-100 text-amber-800 border-amber-200'
+          : 'bg-slate-100 text-slate-700 border-slate-200';
+    const borderLeft = c.resolved ? 'border-l-emerald-500' : (c.severity === 'high' ? 'border-l-red-500' : 'border-l-amber-500');
+
+    const evHtml = (c.evidence || []).map(ev => {
+      const vBadge = ev.verified_in_source
+        ? `<span class="mono text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">✓ Verified</span>`
+        : `<span class="mono text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">⚠ Check Source</span>`;
+      const normHtml = ev.normalized_value
+        ? `<div class="mt-1.5"><span class="mono text-[10.5px] font-semibold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">Normalized: ${escHtml(ev.normalized_value)}</span></div>`
+        : '';
+      return `
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="mono text-[11px] font-bold text-slate-700 truncate">${escHtml(ev.file)}${ev.location ? ' · ' + escHtml(ev.location) : ''}</span>
+            ${vBadge}
+          </div>
+          <blockquote class="text-xs text-slate-900 font-medium bg-white border-l-2 border-sky-500 pl-2.5 py-1.5 rounded-r">
+            “${escHtml(ev.original_quote)}”
+          </blockquote>
+          ${ev.english_summary ? `<p class="text-[11px] text-slate-500 mt-1.5">${escHtml(ev.english_summary)}</p>` : ''}
+          ${normHtml}
+        </div>
+      `;
+    }).join('');
+
+    const resolutionBlock = c.resolved
+      ? `<div class="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+           <strong>✓ Resolved Decision:</strong> ${escHtml(c.chosen_resolution)}
+         </div>`
+      : `<div class="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+           <div class="text-xs text-slate-600">
+             <strong class="text-slate-800">Recommendation:</strong> ${escHtml(c.recommended_resolution || 'Confirm governing clause with client.')}
+           </div>
+           <button onclick="openResolveDrawer(${idx})" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition shrink-0 cursor-pointer">
+             Resolve Conflict &rarr;
+           </button>
+         </div>`;
+
+    return `
+      <article class="bg-white rounded-2xl border border-slate-200 border-l-4 ${borderLeft} p-5 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="mono text-xs font-extrabold text-slate-900">${escHtml(c.id)}</span>
+            <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${sevClass}">
+              ${c.resolved ? 'RESOLVED' : escHtml(c.severity)}
+            </span>
+            <span class="mono text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600">${escHtml(c.category)}</span>
+            <span class="mono text-[10px] text-slate-400">${escHtml(c.conflict_type)}</span>
+          </div>
+          ${c.resolved ? `<button onclick="openResolveDrawer(${idx})" class="text-[11px] font-semibold text-slate-400 hover:text-slate-700 underline">Edit decision</button>` : ''}
+        </div>
+        <h3 class="text-base font-extrabold text-slate-900">${escHtml(c.title)}</h3>
+        <p class="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">${escHtml(c.explanation)}</p>
+        ${c.impact ? `<p class="text-xs text-red-700 font-medium mt-2"><strong>Risk Impact:</strong> ${escHtml(c.impact)}</p>` : ''}
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">${evHtml}</div>
+        ${resolutionBlock}
+      </article>
+    `;
+  }).join('');
+}
+
+function renderAmbiguitiesList() {
+  const container = document.getElementById('ambiguities-list');
+  const ambs = currentAuditData?.missing_and_ambiguous || [];
+  if (!ambs.length) {
+    container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">No missing or ambiguous clauses flagged.</div>`;
+    return;
+  }
+  container.innerHTML = ambs.map(a => `
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+      <div class="flex items-center gap-2 mb-1.5">
+        <span class="mono text-xs font-extrabold text-slate-800">${escHtml(a.id)}</span>
+        <span class="mono text-[10px] uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">${escHtml(a.severity)}</span>
+        <span class="mono text-[10px] uppercase text-slate-400">${escHtml(a.category)}</span>
+      </div>
+      <h4 class="text-sm font-bold text-slate-900">${escHtml(a.title)}</h4>
+      <p class="text-xs sm:text-sm text-slate-600 mt-1">${escHtml(a.description)}</p>
+      ${a.original_quote ? `<blockquote class="mt-2 text-xs bg-slate-50 border-l-2 border-amber-400 pl-2.5 py-1 text-slate-700">“${escHtml(a.original_quote)}” <span class="mono text-[10px] text-slate-400">(${escHtml(a.source_file)})</span></blockquote>` : ''}
+      ${a.suggested_clause ? `<div class="mt-2.5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900"><strong>Suggested Clause:</strong> ${escHtml(a.suggested_clause)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+function setEmailLang(lang) {
+  currentEmailLang = lang;
+  document.getElementById('email-lang-en').className = lang === 'en'
+    ? 'px-3 py-1 rounded-md text-xs font-bold bg-white shadow-xs text-slate-900'
+    : 'px-3 py-1 rounded-md text-xs font-bold text-slate-500';
+  document.getElementById('email-lang-zh').className = lang === 'zh'
+    ? 'px-3 py-1 rounded-md text-xs font-bold bg-white shadow-xs text-slate-900'
+    : 'px-3 py-1 rounded-md text-xs font-bold text-slate-500';
+  renderClarificationEmail();
+}
+
+function formatEmailBody(raw) {
+  if (!raw) return '';
+  // Insert clean line breaks before inline numbered items (both ASCII spaces and CJK punctuation like "。2. ")
+  return String(raw)
+    .replace(/([^\n])\s+(\d+\.\s)/g, '$1\n\n$2')
+    .replace(/([。！？：:；;])\s*(\d+\.\s)/g, '$1\n\n$2')
+    .trim();
+}
+
+function renderClarificationEmail() {
+  const draft = currentAuditData?.clarification_draft || {};
+  document.getElementById('email-subject').textContent = draft.subject || 'Project Clarification Request';
+  const rawBody = currentEmailLang === 'zh'
+    ? (draft.chinese_body || draft.english_body || '暂无中文草稿。')
+    : (draft.english_body || 'No clarification email generated.');
+  document.getElementById('email-body').textContent = formatEmailBody(rawBody);
+  const checklist = draft.questions_checklist || [];
+  document.getElementById('email-checklist').innerHTML = checklist.length
+    ? checklist.map(q => `<li>${escHtml(q)}</li>`).join('')
+    : '<li class="text-slate-400">No open clarification questions.</li>';
+}
+
+function copyClarificationEmail() {
+  const subj = document.getElementById('email-subject').textContent;
+  const body = document.getElementById('email-body').textContent;
+  navigator.clipboard.writeText(`Subject: ${subj}\n\n${body}`);
+  showToast(`Copied ${currentEmailLang === 'zh' ? 'Chinese' : 'English'} clarification email`);
+}
+
+let lastAddendumData = null;
+
+async function generateAmendmentAddendum() {
+  if (!currentAuditData) return;
+  const btn = document.getElementById('btn-gen-addendum');
+  btn.disabled = true;
+  btn.textContent = 'Generating EN / 中文 Addendum…';
+  try {
+    const resp = await fetch('/api/amendment', {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(currentAuditData),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    lastAddendumData = await resp.json();
+    document.getElementById('addendum-title').textContent =
+      `${lastAddendumData.title} (${lastAddendumData.effective_clause_count} clauses)`;
+    document.getElementById('addendum-en').textContent = lastAddendumData.english_addendum || '';
+    document.getElementById('addendum-zh').textContent = lastAddendumData.chinese_addendum || '';
+    document.getElementById('addendum-box').classList.remove('hidden');
+    showToast('Generated bilingual Contract Amendment Addendum');
+  } catch (e) {
+    showError(e.message || String(e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Regenerate Binding Addendum (EN / 中文)';
+  }
+}
+
+function copyAddendum() {
+  if (!lastAddendumData) return;
+  const text = `${lastAddendumData.english_addendum}\n\n${'='.repeat(64)}\n\n${lastAddendumData.chinese_addendum}`;
+  navigator.clipboard.writeText(text);
+  showToast('Copied bilingual Contract Amendment Addendum');
+}
+
+function renderUnifiedSpec() {
+  const spec = currentAuditData?.unified_spec || {};
+  const grid = document.getElementById('unified-spec-grid');
+  const cards = [];
+
+  if (spec.project_overview) {
+    cards.push(`<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-5">
+      <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Project Overview</h4>
+      <p class="text-sm text-slate-700 leading-relaxed">${escHtml(spec.project_overview)}</p>
+    </div>`);
+  }
+
+  const scalarFields = [
+    ['Budget', spec.budget],
+    ['Timeline', spec.timeline],
+    ['Technical Solution', spec.technical_solution],
+    ['Architecture', spec.architecture],
+  ];
+  for (const [label, f] of scalarFields) {
+    if (!f) continue;
+    const conflictNote = f.has_conflict
+      ? `<div class="mt-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">⚠ ${escHtml(f.conflict_details || 'Conflict flagged')}</div>`
+      : '';
+    cards.push(`<div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <div class="flex items-center justify-between mb-2">
+        <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">${label}</h4>
+        ${f.source ? `<span class="mono text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">${escHtml(f.source)}</span>` : ''}
+      </div>
+      <p class="text-sm text-slate-800">${escHtml(f.text || 'No data')}</p>
+      ${conflictNote}
+    </div>`);
+  }
+
+  const listFields = [
+    ['Goals', spec.goals],
+    ['Requirements', spec.requirements],
+    ['Team', spec.team],
+    ['Risks', spec.risks],
+  ];
+  for (const [label, items] of listFields) {
+    const rows = (items || []).filter(i => i && i.text && i.text.toLowerCase() !== 'no data');
+    cards.push(`<div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">${label}</h4>
+      ${rows.length
+        ? `<ul class="space-y-1.5 text-sm text-slate-700 list-disc pl-4">${rows.map(i =>
+            `<li>${escHtml(i.text)} ${i.source ? `<span class="mono text-[10px] text-slate-400">[${escHtml(i.source)}]</span>` : ''}</li>`
+          ).join('')}</ul>`
+        : `<p class="text-xs text-slate-400 italic">No data</p>`}
+    </div>`);
+  }
+  grid.innerHTML = cards.join('');
+}
+
+function renderAgentTrace() {
+  const meta = currentAuditData?.metadata || {};
+  const steps = meta.agent_trace || [];
+  const box = document.getElementById('agent-trace-table');
+  box.innerHTML = steps.map(s => `
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-4 rounded-xl bg-slate-50 border border-slate-200">
+      <div>
+        <div class="text-xs font-extrabold text-slate-900">${escHtml(s.agent)}</div>
+        <div class="text-xs text-slate-600 mt-0.5">${escHtml(s.summary)}</div>
+      </div>
+      <div class="flex items-center gap-2 mono text-[11px] text-slate-500 shrink-0">
+        <span class="px-2 py-0.5 rounded bg-white border border-slate-200">${s.duration_ms} ms</span>
+        <span class="px-2 py-0.5 rounded bg-white border border-slate-200">${s.tokens} tok</span>
+        <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold uppercase text-[10px]">${escHtml(s.status)}</span>
+      </div>
+    </div>
+  `).join('') + `
+    <div class="pt-3 text-xs mono text-slate-500 flex flex-wrap gap-4">
+      <span>Total Tokens: <strong>${(meta.total_tokens || 0).toLocaleString()}</strong></span>
+      <span>Total Duration: <strong>${(meta.duration_ms || 0).toLocaleString()} ms</strong></span>
+      <span>Deterministic Hints: <strong>${meta.deterministic_hints_count || 0}</strong></span>
+      <span>LLM Calls: <strong>${meta.llm_calls || 0}</strong></span>
+    </div>
+  `;
+}
+
+// ── CONFLICT RESOLUTION DRAWER + ARCHIVE PATCH PERSISTENCE ───────────────────
+function selectEvidenceOption(evIdx) {
+  if (resolvingConflictIndex === null) return;
+  const c = currentAuditData?.conflicts?.[resolvingConflictIndex];
+  const ev = c?.evidence?.[evIdx];
+  if (!ev) return;
+  const val = `Adopt ${ev.file}: ${ev.english_summary || ev.original_quote}`;
+  const input = document.getElementById('rd-custom-input');
+  input.value = val;
+  input.focus();
+  document.querySelectorAll('.rd-opt-btn').forEach((btn, idx) => {
+    btn.classList.toggle('border-sky-600', idx === evIdx);
+    btn.classList.toggle('bg-sky-50', idx === evIdx);
+    btn.classList.toggle('border-slate-200', idx !== evIdx);
+  });
+}
+
+function openResolveDrawer(idx) {
+  resolvingConflictIndex = idx;
+  const c = currentAuditData.conflicts[idx];
+  document.getElementById('rd-badge').textContent = `${c.id} · ${c.severity.toUpperCase()}`;
+  document.getElementById('rd-title').textContent = c.title;
+  document.getElementById('rd-explanation').textContent = c.explanation;
+  document.getElementById('rd-custom-input').value = c.chosen_resolution || c.recommended_resolution || '';
+
+  const opts = document.getElementById('rd-options');
+  opts.innerHTML = (c.evidence || []).map((ev, evIdx) => `
+      <button type="button" onclick="selectEvidenceOption(${evIdx})"
+              class="rd-opt-btn w-full text-left p-3 rounded-xl border border-slate-200 hover:border-sky-500 hover:bg-sky-50/50 transition cursor-pointer">
+        <div class="mono text-[11px] font-bold text-sky-800">${escHtml(ev.file)} ${ev.location ? '(' + escHtml(ev.location) + ')' : ''}</div>
+        <div class="text-xs text-slate-800 mt-0.5">“${escHtml(ev.original_quote)}”</div>
+        ${ev.normalized_value ? `<div class="mono text-[10px] text-slate-500 mt-1">${escHtml(ev.normalized_value)}</div>` : ''}
+      </button>
+    `).join('');
+
+  document.getElementById('resolve-drawer').classList.add('open');
+}
+
+function closeResolveDrawer() {
+  document.getElementById('resolve-drawer').classList.remove('open');
+  resolvingConflictIndex = null;
+}
+
+async function markConflictResolved(idx, chosenText) {
+  const c = currentAuditData.conflicts[idx];
+  c.resolved = true;
+  c.chosen_resolution = chosenText;
+  recalcLocalRiskScore(currentAuditData);
+  renderAuditReport(currentAuditData);
+
+  if (currentArchiveFilename) {
+    try {
+      await fetch(`/api/samples/${encodeURIComponent(currentArchiveFilename)}`, {
+        method: 'PATCH',
+        headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(currentAuditData),
+      });
+    } catch (_) {}
+  }
+}
+
+async function confirmResolveConflict() {
+  if (resolvingConflictIndex === null) return;
+  const text = document.getElementById('rd-custom-input').value.trim();
+  if (!text) { showToast('Please enter or select a resolution'); return; }
+  await markConflictResolved(resolvingConflictIndex, text);
+  closeResolveDrawer();
+  showToast('Conflict resolved & persisted');
+}
+
+// ── EXPORTS & JSON COPY ──────────────────────────────────────────────────────
+async function exportReport(fmt) {
+  if (!currentAuditData) return;
+  try {
+    const resp = await fetch(`/export/${fmt}`, {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(currentAuditData),
+    });
+    if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `crosscheck_audit.${fmt}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded crosscheck_audit.${fmt}`);
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+function copyAuditJson() {
+  if (!currentAuditData) return;
+  navigator.clipboard.writeText(JSON.stringify(currentAuditData, null, 2));
+  showToast('Copied full CrossCheck JSON');
+}
+
+// ── ARCHIVE ──────────────────────────────────────────────────────────────────
+async function refreshArchive() {
+  try {
+    const resp = await fetch('/api/samples', { headers: buildRequestHeaders() });
+    const data = await resp.json();
+    const files = (data.files || []).reverse();
+    document.getElementById('archive-count-pill').textContent = files.length;
+
+    const list = document.getElementById('archive-list');
+    if (!files.length) {
+      list.innerHTML = '<div class="p-12 text-center text-sm text-slate-400">No archived audits in this session yet.</div>';
+      return;
+    }
+
+    const rows = await Promise.all(files.slice(0, 20).map(async fn => {
+      try {
+        const r = await fetch(`/api/samples/${encodeURIComponent(fn)}`, { headers: buildRequestHeaders() });
+        const d = await r.json();
+        const name = d.audit_summary?.project_name || d.metadata?.project_name || fn;
+        const score = d.audit_summary?.risk_score ?? '—';
+        const allConflicts = d.conflicts || [];
+        const openCount = allConflicts.filter(c => !c.resolved).length;
+        const resolvedCount = allConflicts.length - openCount;
+        const cLabel = resolvedCount > 0 ? `${openCount} open · ${resolvedCount} resolved` : `${openCount} open`;
+        const model = d.metadata?.model_name || '';
+        return `
+          <div onclick="loadSampleByName('${escHtml(fn)}')" class="px-6 py-4 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-4 transition">
+            <div>
+              <div class="text-sm font-bold text-slate-900">${escHtml(name)}</div>
+              <div class="mono text-[11px] text-slate-400">${escHtml(fn)} ${model ? '· ' + escHtml(model) : ''}</div>
+            </div>
+            <div class="flex items-center gap-2 mono text-xs shrink-0">
+              <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">Risk: ${score}</span>
+              <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-bold">${cLabel}</span>
+            </div>
+          </div>
+        `;
+      } catch (_) {
+        return '';
+      }
+    }));
+    list.innerHTML = rows.join('') || '<div class="p-12 text-center text-sm text-slate-400">No readable archive items.</div>';
+  } catch (_) {}
 }
 
 async function loadSampleByName(filename) {
-  currentArchiveFilename = filename;
-  if (!pipelineRunning) go('processing');
   try {
-    const resp = await fetch(`/api/samples/${encodeURIComponent(filename)}`, { headers: { 'X-Session-Id': SESSION_ID } });
-    if (!resp.ok) throw new Error('File not found');
+    const resp = await fetch(`/api/samples/${encodeURIComponent(filename)}`, { headers: buildRequestHeaders() });
+    if (!resp.ok) throw new Error('Could not load archived audit');
     const data = await resp.json();
-    showResult(data, true, filename);
-  } catch (err) {
-    alert('Load error: ' + err.message);
-    if (!pipelineRunning) go('upload');
+    currentArchiveFilename = filename;
+    renderAuditReport(data);
+    switchSubView('conflicts');
+    switchView('report');
+  } catch (e) {
+    showError(e.message);
   }
 }
 
-/* ── SHOW RESULT ── */
-function showResult(data, isViewer, filename) {
-  viewerMode = isViewer;
-  currentRawData = data;
-
-  const doc = data.document_extended || data.document || {};
-  const meta = data.metadata || {};
-
-  const titleEl = document.getElementById('result-title');
-  const loadAnotherBtn = document.getElementById('load-another-btn');
-
-  if (isViewer) {
-    titleEl.textContent = filename ? filename.replace(/\.json$/, '') : 'Loaded Document';
-    loadAnotherBtn.style.display = 'block';
-  } else {
-    const overview = typeof doc.project_overview === 'string'
-      ? doc.project_overview
-      : (doc.project_overview?.text || '');
-    titleEl.textContent = overview ? overview.split(/[.!?]/)[0].slice(0, 60) : 'Analysis Complete';
-    loadAnotherBtn.style.display = 'none';
-  }
-
-  const breadcrumb = document.getElementById('breadcrumb-project');
-  if (breadcrumb) {
-    const pName = getProjectName();
-    breadcrumb.textContent = pName.length > 50 ? pName.slice(0, 47) + '…' : pName;
-  }
-
-  const headerTokens = document.getElementById('header-tokens');
-  const tokenDisplay = document.getElementById('token-display');
-  if (headerTokens && meta.total_tokens) {
-    headerTokens.textContent = (meta.total_tokens).toLocaleString();
-    if (tokenDisplay) tokenDisplay.classList.remove('hidden');
-  }
-
-  renderResults(data);
-  updateConflictBadge();
-  go('results');
+// ── SETTINGS DRAWER ──────────────────────────────────────────────────────────
+function openSettingsDrawer() {
+  document.getElementById('set-provider').value = clientOverrides.provider;
+  document.getElementById('set-model').value = clientOverrides.model;
+  document.getElementById('set-apikey').value = clientOverrides.apiKey;
+  document.getElementById('set-baseurl').value = clientOverrides.baseUrl;
+  document.getElementById('settings-drawer').classList.add('open');
 }
 
-/* ── COMPLETENESS SCORE ── */
-function calculateCompletenessScore(doc) {
-  const fields = [
-    { key: 'project_overview', weight: 10 },
-    { key: 'goals',            weight: 15, isArray: true },
-    { key: 'requirements',     weight: 15, isArray: true },
-    { key: 'technical_solution', weight: 15 },
-    { key: 'architecture',     weight: 10 },
-    { key: 'team',             weight: 10, isArray: true },
-    { key: 'timeline',         weight: 10 },
-    { key: 'budget',           weight: 10 },
-    { key: 'risks',            weight: 5,  isArray: true }
-  ];
-  let score = 0;
-  fields.forEach(field => {
-    const value = doc[field.key];
-    if (field.isArray) {
-      if (value && value.length > 0) {
-        const first = value[0];
-        const text = (typeof first === 'object' && first !== null) ? (first.text || '') : String(first || '');
-        if (text && !text.includes('отсутству')) score += field.weight;
-      }
-    } else {
-      const text = (value && typeof value === 'object') ? (value.text || '') : String(value || '');
-      if (text && text.length > 10 && !text.includes('отсутству')) score += field.weight;
-    }
-  });
-  return Math.round(score);
+function closeSettingsDrawer() {
+  document.getElementById('settings-drawer').classList.remove('open');
 }
 
-/* ── RENDER RESULTS ── */
-function renderResults(data) {
-  const doc  = data.document_extended || data.document || {};
-  const meta = data.metadata || {};
-  const container = document.getElementById('parsed-content');
-
-  const t = {
-    project_overview:   'Project Overview',
-    goals:              'Goals',
-    requirements:       'Requirements',
-    technical_solution: 'Technical Solution',
-    architecture:       'Architecture',
-    team:               'Team',
-    timeline:           'Timeline',
-    budget:             'Budget',
-    risks:              'Risks',
-    no_data:            'No data available',
-    conflict_click:     'Conflict — click to view source diff',
-    conflicts_found:    'Conflicts detected',
-    conflict_desc:      'Inconsistent data found across documents:',
-    metadata:           'Processing statistics',
-    files_processed:    'Files analyzed',
-    tokens:             'Tokens processed',
-    duration:           'Processing time',
+function saveSettings() {
+  clientOverrides = {
+    provider: document.getElementById('set-provider').value.trim(),
+    model:    document.getElementById('set-model').value.trim(),
+    apiKey:   document.getElementById('set-apikey').value.trim(),
+    baseUrl:  document.getElementById('set-baseurl').value.trim(),
   };
-
-  function parseConflictDetails(details) {
-    const sources = [];
-
-    // Backend format: "file1.txt: "value1" | file2.txt: "value2""
-    const pipeParts = details.split('|').map(s => s.trim()).filter(Boolean);
-    if (pipeParts.length >= 2) {
-      pipeParts.forEach(part => {
-        const colonIdx = part.indexOf(':');
-        if (colonIdx > 0) {
-          const file = part.slice(0, colonIdx).trim();
-          const value = part.slice(colonIdx + 1).trim().replace(/^"|"$/g, '');
-          sources.push({ file, line: null, value });
-        } else {
-          sources.push({ file: 'Source', line: null, value: part });
-        }
-      });
-      return sources;
-    }
-
-    // Legacy format: "filename, [N] — value"
-    const legacyRegex = /([^;]+?) — ([^;]+)/g;
-    let match;
-    while ((match = legacyRegex.exec(details)) !== null) {
-      const fileLine = match[1].trim();
-      const value    = match[2].trim();
-      const fileMatch = fileLine.match(/(.+?),\s*\[(\d+)\]/);
-      if (fileMatch) sources.push({ file: fileMatch[1], line: fileMatch[2], value });
-      else           sources.push({ file: fileLine, line: null, value });
-    }
-
-    return sources.length > 0 ? sources : [{ file: 'Unknown', line: null, value: details }];
-  }
-
-  window._activeConflictEl = null;
-  window._activeConflictKey = null;
-  window._activeConflictIdx = null;
-  window.showConflictFromData = function(conflictDetails, fieldLabel, triggerEl, fieldKey, itemIndex) {
-    window._activeConflictEl = triggerEl || null;
-    window._activeConflictKey = fieldKey !== undefined ? fieldKey : null;
-    window._activeConflictIdx = itemIndex !== undefined ? itemIndex : null;
-    const sources   = parseConflictDetails(conflictDetails);
-    const modal     = document.getElementById('conflict-modal');
-    const container = document.getElementById('diff-container');
-    const nameEl    = document.getElementById('modal-field-name');
-    if (nameEl) nameEl.textContent = fieldLabel || 'Conflict details';
-    container.innerHTML = sources.map((src, idx) => `
-      <div class="diff-box ${idx === sources.length - 1 ? 'highlight' : ''}">
-        <h4>${src.file}${src.line ? ' · line ' + src.line : ''}</h4>
-        <p>${src.value}</p>
-      </div>`).join('');
-    modal.style.display = 'flex';
-  };
-
-  const makeFact = (fact, fieldName = '', fieldKey = '', itemIndex = undefined) => {
-    if (typeof fact === 'string') {
-      return fact && fact.length > 1 && !fact.includes('отсутству')
-        ? `<span>${fact}</span>`
-        : `<span style="color:var(--text-muted);font-style:italic;">${t.no_data}</span>`;
-    }
-    if (!fact) return `<span style="color:var(--text-muted);font-style:italic;">${t.no_data}</span>`;
-    const _srcBadge = (f) => {
-      if (!f.source) return '—';
-      const sl = f.source_line || '';
-      if (!sl) return f.source;
-      const loc = sl.startsWith('page') || sl.startsWith('§') ? sl : 'line ' + sl;
-      return `${f.source} · ${loc}`;
-    };
-    if (!fact.text || !fact.text.trim()) {
-      if (fact.source && !fact.source.includes('файл.txt')) {
-        return `<span style="color:var(--text-muted);font-style:italic;">No text</span><span class="source-badge">${_srcBadge(fact)}</span>`;
-      }
-      return `<span style="color:var(--text-muted);font-style:italic;">${t.no_data}</span>`;
-    }
-    let html = `<span>${fact.text}</span><span class="source-badge">${_srcBadge(fact)}</span>`;
-    if (fact.has_conflict && !fact.resolved) {
-      const escapedDetails = JSON.stringify(fact.conflict_details).replace(/'/g, "&#39;");
-      const escapedLabel   = JSON.stringify(fieldName).replace(/'/g, "&#39;");
-      const escapedKey     = JSON.stringify(fieldKey).replace(/'/g, "&#39;");
-      const idxArg         = itemIndex !== undefined ? `, ${itemIndex}` : '';
-      html += `
-        <div class="conflict-inline" onclick='showConflictFromData(${escapedDetails}, ${escapedLabel}, this, ${escapedKey}${idxArg})'>
-          <span style="flex-shrink:0;font-size:14px;margin-top:1px">⚠️</span>
-          <div>
-            <strong>${t.conflict_click}</strong>
-            <span>${fact.conflict_details}</span>
-          </div>
-          <span class="conflict-cta">View conflict →</span>
-        </div>`;
-    }
-    return html;
-  };
-
-  const makeFactList = (items, fieldKey = '') => {
-    if (!items || items.length === 0) return `<p style="color:var(--text-muted);font-style:italic;">${t.no_data}</p>`;
-    const nonEmpty = items.map((item, idx) => ({ item, idx })).filter(({ item }) => {
-      if (typeof item === 'string') return item.trim().length > 0;
-      if (typeof item === 'object' && item !== null) {
-        const hasText   = (item.text || '').trim().length > 0;
-        const hasSource = item.source && !item.source.includes('файл.txt');
-        return hasText || hasSource || (item.has_conflict && !item.resolved);
-      }
-      return false;
-    });
-    if (nonEmpty.length === 0) return `<p style="color:var(--text-muted);font-style:italic;">${t.no_data}</p>`;
-    return `<ul>${nonEmpty.map(({ item, idx }) => `<li>${makeFact(item, fieldKey, fieldKey, idx)}</li>`).join('')}</ul>`;
-  };
-
-  /* Conflict banner — counts unresolved only (data-driven) */
-  const conflictsCount = countUnresolvedConflicts(data);
-  let conflictBannerHtml = '';
-  if (conflictsCount > 0) {
-    const fieldLabels = {
-      timeline: t.timeline, budget: t.budget,
-      technical_solution: t.technical_solution, architecture: t.architecture,
-      goals: t.goals, requirements: t.requirements, team: t.team, risks: t.risks
-    };
-    const conflictItems = [];
-    ['timeline','budget','technical_solution','architecture'].forEach(key => {
-      const f = doc[key];
-      if (f && f.has_conflict && !f.resolved && f.conflict_details)
-        conflictItems.push(`<li><strong>${fieldLabels[key]}:</strong> ${f.conflict_details}</li>`);
-    });
-    ['goals','requirements','team','risks'].forEach(key => {
-      (doc[key] || []).forEach((f, i) => {
-        if (f && f.has_conflict && !f.resolved && f.conflict_details)
-          conflictItems.push(`<li><strong>${fieldLabels[key]} [${i+1}]:</strong> ${f.conflict_details}</li>`);
-      });
-    });
-    conflictBannerHtml = `
-      <div class="conflict-banner">
-        <strong>${t.conflicts_found}: ${conflictsCount}</strong>
-        <p>${t.conflict_desc}</p>
-        ${conflictItems.length ? `<ul>${conflictItems.join('')}</ul>` : ''}
-      </div>`;
-  }
-
-  /* Stats strip */
-  const score = calculateCompletenessScore(doc);
-  const statsStrip = document.getElementById('stats-strip');
-  if (statsStrip) {
-    statsStrip.style.display = 'grid';
-    statsStrip.innerHTML = `
-      <div class="p-5 border-r border-[#E2E8F0]">
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8]">Completeness</div>
-        <div class="mt-2 text-[30px] font-extrabold text-[#0F172A] leading-none" style="letter-spacing:-0.02em">${score}<span class="text-[18px] text-[#CBD5E1]">%</span></div>
-      </div>
-      <div class="p-5 border-r border-[#E2E8F0]">
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8]">Conflicts found</div>
-        <div id="conflict-count-stat" class="mt-2 text-[30px] font-extrabold leading-none" style="letter-spacing:-0.02em;color:${conflictsCount > 0 ? '#B45309' : '#15803D'}">${conflictsCount}</div>
-      </div>
-      <div class="p-5 border-r border-[#E2E8F0]">
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8]">Tokens used</div>
-        <div class="mt-2 text-[30px] font-extrabold text-[#0F172A] leading-none font-mono" style="letter-spacing:-0.02em">${meta.total_tokens ? Math.round(meta.total_tokens/1000)+'k' : '—'}</div>
-      </div>
-      <div class="p-5">
-        <div class="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#94A3B8]">Duration</div>
-        <div class="mt-2 text-[30px] font-extrabold text-[#0F172A] leading-none font-mono" style="letter-spacing:-0.02em">${meta.duration_ms ? (meta.duration_ms/1000).toFixed(1)+'s' : '—'}</div>
-      </div>`;
-  }
-
-  container.innerHTML = conflictBannerHtml + `
-    <div class="result-section fade-in"><h3>${t.project_overview}</h3><p>${makeFact(doc.project_overview, t.project_overview, 'project_overview')}</p></div>
-    <div class="result-section fade-in"><h3>${t.goals}</h3>${makeFactList(doc.goals, 'goals')}</div>
-    <div class="result-section fade-in"><h3>${t.requirements}</h3>${makeFactList(doc.requirements, 'requirements')}</div>
-    <div class="result-section fade-in"><h3>${t.technical_solution}</h3><p>${makeFact(doc.technical_solution, t.technical_solution, 'technical_solution')}</p></div>
-    <div class="result-section fade-in"><h3>${t.architecture}</h3><p>${makeFact(doc.architecture, t.architecture, 'architecture')}</p></div>
-    <div class="result-section fade-in"><h3>${t.team}</h3>${makeFactList(doc.team, 'team')}</div>
-    <div class="result-section fade-in">
-      <h3>${t.timeline} &amp; ${t.budget}</h3>
-      <p><strong>${t.timeline}:</strong> ${makeFact(doc.timeline, t.timeline, 'timeline')}</p>
-      <p><strong>${t.budget}:</strong> ${makeFact(doc.budget, t.budget, 'budget')}</p>
-    </div>
-    <div class="result-section fade-in"><h3>${t.risks}</h3>${makeFactList(doc.risks, 'risks')}</div>
-  `;
-
-  document.getElementById('meta-content').innerHTML = `
-    <strong>${t.metadata}:</strong><br>
-    ${t.files_processed}: ${(meta.llm_calls || 1) - 1}<br>
-    ${t.conflicts_found}: <strong>${conflictsCount}</strong><br>
-    ${t.tokens}: ${meta.total_tokens || 0} &nbsp;|&nbsp; ${t.duration}: ${meta.duration_ms || 0} ms
-  `;
-
-  const metaStrip = document.getElementById('result-meta-strip');
-  if (metaStrip && meta.duration_ms) {
-    metaStrip.innerHTML = `
-      <span>${(meta.llm_calls || 1) - 1} files</span><span class="text-[#E2E8F0]">·</span>
-      <span>${(meta.duration_ms / 1000).toFixed(1)}s</span><span class="text-[#E2E8F0]">·</span>
-      <span>${meta.total_tokens ? meta.total_tokens.toLocaleString() + ' tokens' : ''}</span>`;
-  }
+  updateProviderBadge();
+  closeSettingsDrawer();
+  showToast('LLM settings applied for this session');
 }
 
-/* ── EXPORT BUTTONS ── */
-document.getElementById('download-btn').addEventListener('click', () => {
-  if (!currentRawData) return;
-  const blob = new Blob([JSON.stringify(currentRawData, null, 4)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `${slugify(getProjectName())}.json`; a.click();
-  URL.revokeObjectURL(url);
-});
+function resetSettings() {
+  clientOverrides = { provider: '', model: '', apiKey: '', baseUrl: '' };
+  updateProviderBadge();
+  closeSettingsDrawer();
+  showToast('Reverted to server .env defaults');
+}
 
-document.getElementById('download-pdf-btn').addEventListener('click', async () => {
-  if (!currentRawData) return;
-  const btn = document.getElementById('download-pdf-btn');
-  const origHTML = btn.innerHTML;
-  btn.innerHTML = '⏳ Generating…'; btn.disabled = true;
-  try {
-    const resp = await fetch('/export/pdf', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...currentRawData, _language: 'en' }),
-    });
-    if (!resp.ok) throw new Error('PDF generation failed');
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `${slugify(getProjectName())}.pdf`; a.click();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    alert('PDF export error: ' + err.message);
-  } finally {
-    btn.innerHTML = origHTML; btn.disabled = false;
-  }
-});
-
-document.getElementById('download-docx-btn').addEventListener('click', async () => {
-  if (!currentRawData) return;
-  const btn = document.getElementById('download-docx-btn');
-  const origHTML = btn.innerHTML;
-  btn.innerHTML = '⏳ Generating…'; btn.disabled = true;
-  try {
-    const resp = await fetch('/export/docx', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...currentRawData, _language: 'en' }),
-    });
-    if (!resp.ok) throw new Error('DOCX generation failed');
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `${slugify(getProjectName())}.docx`; a.click();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    alert('DOCX export error: ' + err.message);
-  } finally {
-    btn.innerHTML = origHTML; btn.disabled = false;
-  }
-});
-
-document.getElementById('load-another-btn').addEventListener('click', () => {
-  allArchiveFiles = [];
-  go('archive');
-});
-
-document.getElementById('reset-btn').addEventListener('click', () => {
-  document.getElementById('file-input').value = '';
-  document.getElementById('json-file-input').value = '';
-  document.getElementById('staged-files-container').style.display = 'none';
-  currentRawData = null;
-  allArchiveFiles = [];
-  go('upload');
-});
-
-/* ── INIT: fetch archive count badge on load ── */
-(async function initArchiveCount() {
-  try {
-    const resp = await fetch('/api/samples', { headers: { 'X-Session-Id': SESSION_ID } });
-    const data = await resp.json();
-    const el = document.getElementById('archive-tab-count');
-    if (el) el.textContent = data.count ?? 0;
-  } catch (_) {}
-})();
+initApp();
 </script>
-
-<!-- ── PROGRESS PILL ── -->
-<div id="progress-pill" onclick="go('processing')">
-  <div style="flex-shrink:0;width:38px;height:38px;border-radius:50%;background:#EFF6FF;display:flex;align-items:center;justify-content:center">
-    <div style="width:15px;height:15px;border-radius:50%;border:2.5px solid #BFDBFE;border-top-color:#3B82F6;animation:spin360 0.8s linear infinite"></div>
-  </div>
-  <div style="flex:1;min-width:0;overflow:hidden">
-    <div style="font-size:13px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Analyzing documents</div>
-    <div id="pill-phase" style="font-size:11.5px;color:#3B82F6;margin-top:2px">Starting…</div>
-  </div>
-  <div style="font-size:12px;font-weight:700;color:#0369A1;flex-shrink:0">Open →</div>
-</div>
-
 </body>
 </html>

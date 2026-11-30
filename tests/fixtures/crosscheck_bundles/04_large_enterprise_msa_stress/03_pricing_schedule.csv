@@ -1,0 +1,5 @@
+Module,Owner,Duration_Weeks,Cost_USD,Deployment_Target,Notes
+Telemetry Core Ingestion,Team A,10,55000,Alibaba Cloud Public,Phase 1 core stream
+ERP Connector & Reconciliation,Team B,12,50000,AWS Public Cloud,Phase 2 adapter
+Analytics Dashboard & Alerts,Team C,10,40000,AWS Public Cloud,Phase 3 portal
+TOTAL PROJECT SCHEDULE & FEE,All Teams,32 weeks (8 months),$145000 USD,Public Cloud,Includes 99.0% SLA

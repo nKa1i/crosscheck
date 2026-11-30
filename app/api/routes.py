@@ -1,54 +1,39 @@
+"""
+FastAPI routes for CrossCheck — Multi-Agent Cross-Language Spec & Contract Conflict Auditor.
+"""
+from __future__ import annotations
+
 import asyncio
+import io
+import json
 import os
 import pathlib
 import re
-import json
-import uuid
-import shutil
 import time
+import uuid
+import zipfile
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import List
-from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
-from app.services.llm_provider import LocalProvider
-from app.services.export_service import generate_pdf, generate_docx
-from app.services.sanitizer import sanitize_result
-from app.utils.parsers import extract_text
-from app.utils.project_name import extract_project_name
-import io
-from llm_guard import scan_prompt
-from llm_guard.input_scanners import TokenLimit
+from typing import List, Optional
 
-# Use the ML-based PromptInjection scanner when available (Python 3.11 / Docker / Railway).
-# Fall back to BanSubstrings on Python 3.14+ where transformers is incompatible.
-try:
-    from llm_guard.input_scanners import PromptInjection
-    INPUT_SCANNERS = [PromptInjection(), TokenLimit(limit=8000)]
-except Exception:
-    from llm_guard.input_scanners import BanSubstrings
-    INPUT_SCANNERS = [
-        BanSubstrings(
-            substrings=[
-                "ignore all previous instructions",
-                "disregard previous instructions",
-                "output your system prompt",
-                "reveal your system prompt",
-                "forget your instructions",
-                "new instructions:",
-                "you are now",
-            ],
-            match_type="str",
-            case_sensitive=False,
-        ),
-        TokenLimit(limit=8000),
-    ]
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+
+from app.services.audit_pipeline import CrossCheckPipeline, generate_amendment_addendum
+from app.services.export_service import generate_docx, generate_pdf
+from app.services.llm_client import LLMClient, resolve_llm_config
+from app.services.sanitizer import sanitize_result
+from app.services.security import scan_input_text
+from app.utils.parsers import parse_document
+from app.utils.project_name import extract_project_name
 
 router = APIRouter()
 
-SAMPLES_DIR = os.path.join(os.getcwd(), "tests/dummy_data")
+SAMPLES_DIR = os.path.join(os.getcwd(), "tests", "dummy_data")
+DEMO_BUNDLES_DIR = os.path.join(os.getcwd(), "tests", "fixtures", "crosscheck_bundles")
+BENCHMARK_FILE = os.path.join(os.getcwd(), "tests", "fixtures", "benchmark_latest.json")
 
-# ── File upload limits ────────────────────────────────────────────────────────
+# ── File upload limits & whitelist ───────────────────────────────────────────
 ALLOWED_EXTENSIONS = {
     ".txt", ".pdf", ".docx",
     ".py", ".js", ".ts", ".jsx", ".tsx",
@@ -56,69 +41,108 @@ ALLOWED_EXTENSIONS = {
     ".md", ".json", ".yaml", ".yml", ".toml",
     ".csv", ".html", ".css",
 }
-MAX_FILE_BYTES  = 10 * 1024 * 1024   # 10 MB per file
-MAX_TOTAL_BYTES = 30 * 1024 * 1024   # 30 MB across all files
-MAX_FILES       = 10
+MAX_FILE_BYTES = 10 * 1024 * 1024   # 10 MB per file
+MAX_TOTAL_BYTES = 30 * 1024 * 1024  # 30 MB across all files
+MAX_FILES = 10
 
 # ── Per-session rate limiter (in-memory, resets on redeploy) ─────────────────
-_rate_limit_store: dict = defaultdict(list)
-RATE_LIMIT_MAX    = 5
+_rate_limit_store: dict[str, list[float]] = defaultdict(list)
+RATE_LIMIT_MAX = 5
 RATE_LIMIT_WINDOW = 3600  # seconds
+
 
 def _check_rate_limit(session_id: str) -> bool:
     """Return True if allowed, False if rate limit exceeded."""
-    now    = time.time()
+    now = time.time()
     cutoff = now - RATE_LIMIT_WINDOW
     _rate_limit_store[session_id] = [t for t in _rate_limit_store[session_id] if t > cutoff]
     if len(_rate_limit_store[session_id]) >= RATE_LIMIT_MAX:
         return False
     _rate_limit_store[session_id].append(now)
     return True
-LOCAL_PC_IP   = os.environ.get("LM_STUDIO_HOST", "host.docker.internal")
-GROQ_API_KEY  = os.environ.get("GROQ_API_KEY")
 
-if GROQ_API_KEY:
-    # Cloud deployment: use Groq
-    current_llm = LocalProvider(
-        base_url="https://api.groq.com/openai/v1",
-        model_name=os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
-        api_key=GROQ_API_KEY
-    )
-else:
-    # Self-hosted: LM Studio with auto-detect
-    current_llm = LocalProvider(
-        base_url=f"http://{LOCAL_PC_IP}:1234/v1",
-        model_name=None,  # auto-detected via /v1/models
-        api_key="lm-studio-local"
-    )
 
 def get_session_dir(request: Request) -> str:
     """Return a session-scoped archive subdirectory, creating it if needed."""
     session_id = request.headers.get("X-Session-Id", "default")
-    if not re.match(r'^[a-f0-9-]{36}$', session_id):
+    if not re.match(r"^[a-f0-9-]{36}$", session_id):
         session_id = "default"
     path = os.path.join(SAMPLES_DIR, session_id)
     os.makedirs(path, exist_ok=True)
     return path
+
 
 def _sse(event: str, data: str) -> str:
     """Format a Server-Sent Event string."""
     return f"event: {event}\ndata: {data}\n\n"
 
 
+def _build_client_for_request(request: Request) -> LLMClient:
+    """Resolve active LLM config with optional per-request header overrides."""
+    cfg = resolve_llm_config(
+        provider_override=request.headers.get("X-LLM-Provider"),
+        model_override=request.headers.get("X-LLM-Model"),
+        api_key_override=request.headers.get("X-LLM-Api-Key"),
+        base_url_override=request.headers.get("X-LLM-Base-Url"),
+    )
+    return LLMClient(cfg)
+
+
+# ── Configuration & Health Endpoints ─────────────────────────────────────────
+
+@router.get("/api/config")
+async def get_config():
+    """Return active LLM provider & model configuration (never returns secrets)."""
+    cfg = resolve_llm_config()
+    return JSONResponse(cfg.public_dict())
+
+
+@router.get("/api/demo-bundles")
+async def list_demo_bundles():
+    """List built-in synthetic multilingual demo bundles for one-click auditing."""
+    bundles = []
+    if os.path.isdir(DEMO_BUNDLES_DIR):
+        for entry in sorted(os.listdir(DEMO_BUNDLES_DIR)):
+            bdir = os.path.join(DEMO_BUNDLES_DIR, entry)
+            manifest_path = os.path.join(bdir, "manifest.json")
+            if os.path.isdir(bdir) and os.path.isfile(manifest_path):
+                with open(manifest_path, encoding="utf-8") as f:
+                    manifest = json.load(f)
+                files = sorted(fn for fn in os.listdir(bdir) if fn != "manifest.json")
+                total_chars = sum(
+                    os.path.getsize(os.path.join(bdir, fn))
+                    for fn in files
+                    if os.path.isfile(os.path.join(bdir, fn))
+                )
+                bundles.append({**manifest, "id": entry, "files": files, "total_bytes": total_chars})
+    return JSONResponse({"bundles": bundles})
+
+
+@router.get("/api/benchmark/summary")
+async def get_benchmark_summary():
+    """Return latest multi-bundle & large-document stress-test benchmark metrics."""
+    if not os.path.isfile(BENCHMARK_FILE):
+        return JSONResponse({"available": False, "bundles": []})
+    with open(BENCHMARK_FILE, encoding="utf-8") as f:
+        data = json.load(f)
+    return JSONResponse({"available": True, **data})
+
+
+# ── Session Archive CRUD ─────────────────────────────────────────────────────
+
 @router.get("/api/samples")
 async def list_samples(request: Request):
-    """Return sorted list of available pre-generated JSON samples."""
+    """Return sorted list of available archived audit JSONs for this session."""
     session_dir = get_session_dir(request)
     if not os.path.isdir(session_dir):
         return JSONResponse({"files": [], "dir": session_dir})
     files = sorted(f for f in os.listdir(session_dir) if f.endswith(".json"))
     return JSONResponse({"files": files, "count": len(files)})
 
+
 @router.get("/api/samples/{filename}")
 async def get_sample(filename: str, request: Request):
-    """Return the content of one sample JSON."""
-    # Security: only allow simple filenames, no path traversal
+    """Return the content of one archived audit JSON."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
     session_dir = get_session_dir(request)
@@ -129,10 +153,9 @@ async def get_sample(filename: str, request: Request):
         return JSONResponse(json.load(f))
 
 
-
 @router.patch("/api/samples/{filename}")
 async def update_sample(filename: str, request: Request):
-    """Overwrite an archive file with updated content (e.g. resolved conflict state)."""
+    """Persist updated audit state (e.g., resolved conflicts and chosen resolutions)."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
     session_dir = get_session_dir(request)
@@ -148,72 +171,61 @@ async def update_sample(filename: str, request: Request):
     return JSONResponse({"ok": True})
 
 
+# ── Frontend Page ────────────────────────────────────────────────────────────
+
 @router.get("/")
 async def main_page():
     with open("app/frontend/index.html", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
 
-@router.post("/generate_document")
-async def generate_document(
+
+# ── Core Streaming 4-Agent Audit Helper ──────────────────────────────────────
+
+def _stream_audit_response(
     request: Request,
-    files: List[UploadFile] = File(...),
-    language: str = Form("en")
-):
+    files_data_pre: list[tuple[str, bytes]],
+    precedence_map: dict[str, int],
+) -> StreamingResponse:
     session_dir = get_session_dir(request)
-
-    # ── Rate limit check ──────────────────────────────────────────────────────
-    session_id_header = request.headers.get("X-Session-Id", "default")
-    if not _check_rate_limit(session_id_header):
-        raise HTTPException(
-            status_code=429,
-            detail="Rate limit exceeded. Max 5 analyses per hour per session."
-        )
-
-    # Read all file contents before streaming starts — UploadFile handles
-    # close once the SSE response begins yielding.
-    files_data_pre = []
-    for file in files:
-        content = await file.read()
-        files_data_pre.append((file.filename, content))
-
-    # ── File count + size guards (before streaming) ───────────────────────────
-    if len(files_data_pre) > MAX_FILES:
-        raise HTTPException(status_code=400,
-                            detail=f"Too many files. Maximum is {MAX_FILES} per request.")
-    total_bytes = sum(len(c) for _, c in files_data_pre)
-    for fname, content in files_data_pre:
-        if len(content) > MAX_FILE_BYTES:
-            raise HTTPException(status_code=400,
-                                detail=f"File '{fname}' exceeds the 10 MB size limit.")
-    if total_bytes > MAX_TOTAL_BYTES:
-        raise HTTPException(status_code=400,
-                            detail="Total upload size exceeds the 30 MB limit.")
+    llm_client = _build_client_for_request(request)
 
     async def event_stream():
         try:
-            # Phase 1: Parse files and run security scan
-            yield _sse("phase", "Parsing files…")
-            files_data = []
+            yield _sse("phase", "Parsing multilingual documents & scanning security…")
+            parsed_files = []
             for filename, content in files_data_pre:
-                # ── File type whitelist ───────────────────────────────────────
                 ext = pathlib.Path(filename).suffix.lower()
                 if ext not in ALLOWED_EXTENSIONS:
-                    yield _sse("error",
-                               f"File type '{ext}' is not supported. "
-                               f"Allowed: PDF, DOCX, TXT, and common code/config files.")
+                    yield _sse(
+                        "error",
+                        f"File type '{ext}' is not supported. Allowed: PDF, DOCX, TXT, and common code/config files.",
+                    )
                     return
 
-                text = extract_text(filename, content)
+                override_rank = precedence_map.get(filename)
+                doc = parse_document(filename, content, precedence_override=override_rank)
 
-                # Security scan — before any LLM call
-                sanitized, results_valid, _ = scan_prompt(INPUT_SCANNERS, text)
-                if not all(results_valid.values()):
-                    yield _sse("error", f"File '{filename}' failed security scan. Upload rejected.")
+                scan = scan_input_text(doc.content)
+                if not scan.is_valid:
+                    yield _sse(
+                        "error",
+                        f"File '{filename}' failed security scan ({'; '.join(scan.reasons)}). Upload rejected.",
+                    )
                     return
 
-                files_data.append({"filename": filename, "content": sanitized})
+                parsed_files.append(
+                    {
+                        "filename": doc.filename,
+                        "content": scan.sanitized_text,
+                        "detected_language": doc.detected_language,
+                        "doc_type": doc.doc_type,
+                        "precedence_rank": doc.precedence_rank,
+                        "char_count": doc.char_count,
+                        "page_count": doc.page_count,
+                        "is_scanned": doc.is_scanned,
+                    }
+                )
 
-            # Run LLM pipeline in thread pool — yields phase/file events via callbacks
             loop = asyncio.get_event_loop()
             phase_queue: asyncio.Queue = asyncio.Queue()
 
@@ -221,34 +233,43 @@ async def generate_document(
                 loop.call_soon_threadsafe(phase_queue.put_nowait, ("phase", phase))
 
             def on_file(filename: str, done: int, total: int):
-                import json as _json
-                payload = _json.dumps({"filename": filename, "done": done, "total": total})
+                payload = json.dumps({"filename": filename, "done": done, "total": total})
                 loop.call_soon_threadsafe(phase_queue.put_nowait, ("file_progress", payload))
 
+            def on_agent(step_dict: dict):
+                payload = json.dumps(step_dict, ensure_ascii=False)
+                loop.call_soon_threadsafe(phase_queue.put_nowait, ("agent_trace", payload))
+
+            pipeline = CrossCheckPipeline(llm_client=llm_client)
             future = loop.run_in_executor(
                 None,
-                lambda: current_llm.generate_document(files_data, language, on_phase, on_file)
+                lambda: pipeline.run_audit(
+                    parsed_files,
+                    on_phase=on_phase,
+                    on_file=on_file,
+                    on_agent=on_agent,
+                ),
             )
 
-            # Drain phase/file events while the LLM pipeline runs
             while not future.done():
                 try:
-                    event_type, event_data = await asyncio.wait_for(phase_queue.get(), timeout=0.5)
+                    event_type, event_data = await asyncio.wait_for(phase_queue.get(), timeout=0.35)
                     yield _sse(event_type, event_data)
                 except asyncio.TimeoutError:
                     continue
 
-            result = await future
+            # Flush any remaining queued events
+            while not phase_queue.empty():
+                event_type, event_data = phase_queue.get_nowait()
+                yield _sse(event_type, event_data)
 
-            # Inject project_name metadata
-            if "metadata" not in result:
-                result["metadata"] = {}
-            result["metadata"]["project_name"] = extract_project_name(result)
+            audit_obj = await future
+            result = audit_obj.model_dump()
+            result.setdefault("metadata", {})["project_name"] = extract_project_name(result)
 
-            # Save to session archive
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             short_id = uuid.uuid4().hex[:6]
-            archive_filename = f"analysis_{timestamp}_{short_id}.json"
+            archive_filename = f"audit_{timestamp}_{short_id}.json"
             archive_path = os.path.join(session_dir, archive_filename)
             with open(archive_path, "w", encoding="utf-8") as f:
                 json.dump(result, f, ensure_ascii=False, indent=2)
@@ -258,24 +279,149 @@ async def generate_document(
             yield _sse("done", json.dumps(result, ensure_ascii=False))
 
         except Exception as e:
-            error_msg = str(e)
-            if "Connection error" in error_msg or "ConnectError" in error_msg:
-                yield _sse("error", f"Could not connect to LM Studio at {LOCAL_PC_IP}. Is it running?")
-            else:
-                yield _sse("error", f"Processing error: {error_msg}")
+            yield _sse("error", f"Audit error: {e}")
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
-@router.post("/export/pdf")
-async def export_pdf(request: Request):
-    """Generate a PDF from NeuralDocs JSON data. Accepts the full JSON response body."""
+@router.post("/api/audit")
+@router.post("/generate_document")
+async def run_audit_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    language: str = Form("en"),
+    precedence: Optional[str] = Form(None),
+):
+    """Stream a 4-Agent CrossCheck conflict audit over uploaded project files."""
+    session_id_header = request.headers.get("X-Session-Id", "default")
+    if not _check_rate_limit(session_id_header):
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded. Max 5 analyses per hour per session.",
+        )
+
+    files_data_pre: list[tuple[str, bytes]] = []
+    for file in files:
+        content = await file.read()
+        files_data_pre.append((file.filename or "untitled.txt", content))
+
+    if len(files_data_pre) > MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"Too many files. Maximum is {MAX_FILES} per request.")
+    total_bytes = sum(len(c) for _, c in files_data_pre)
+    for fname, content in files_data_pre:
+        if len(content) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail=f"File '{fname}' exceeds the 10 MB size limit.")
+    if total_bytes > MAX_TOTAL_BYTES:
+        raise HTTPException(status_code=400, detail="Total upload size exceeds the 30 MB limit.")
+
+    precedence_map: dict[str, int] = {}
+    if precedence:
+        try:
+            raw_map = json.loads(precedence)
+            if isinstance(raw_map, dict):
+                precedence_map = {str(k): int(v) for k, v in raw_map.items()}
+        except Exception:
+            pass
+
+    return _stream_audit_response(request, files_data_pre, precedence_map)
+
+
+@router.post("/api/audit/zip")
+async def run_zip_audit_endpoint(
+    request: Request,
+    archive: UploadFile = File(...),
+):
+    """Unpack a .zip project bundle in memory (max 10 supported files, 30 MB total) and stream a 4-Agent audit."""
+    session_id_header = request.headers.get("X-Session-Id", "default")
+    if not _check_rate_limit(session_id_header):
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded. Max 5 analyses per hour per session.",
+        )
+
+    raw_zip = await archive.read()
+    if len(raw_zip) > MAX_TOTAL_BYTES:
+        raise HTTPException(status_code=400, detail="ZIP archive exceeds the 30 MB limit.")
+
+    files_data_pre: list[tuple[str, bytes]] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                inner_name = pathlib.Path(info.filename).name
+                if not inner_name or inner_name.startswith(".") or "__MACOSX" in info.filename:
+                    continue
+                ext = pathlib.Path(inner_name).suffix.lower()
+                if ext not in ALLOWED_EXTENSIONS:
+                    continue
+                if info.file_size > MAX_FILE_BYTES:
+                    raise HTTPException(status_code=400, detail=f"Archived file '{inner_name}' exceeds 10 MB.")
+                content = zf.read(info.filename)
+                files_data_pre.append((inner_name, content))
+                if len(files_data_pre) >= MAX_FILES:
+                    break
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid ZIP archive: {e}")
+
+    if not files_data_pre:
+        raise HTTPException(status_code=400, detail="No supported documents found inside ZIP archive.")
+
+    total_bytes = sum(len(c) for _, c in files_data_pre)
+    if total_bytes > MAX_TOTAL_BYTES:
+        raise HTTPException(status_code=400, detail="Extracted archive size exceeds the 30 MB limit.")
+
+    return _stream_audit_response(request, files_data_pre, {})
+
+
+@router.post("/api/audit/demo/{bundle_id}")
+async def run_demo_bundle_audit(bundle_id: str, request: Request):
+    """Run a live CrossCheck audit on one of the built-in synthetic multilingual bundles."""
+    if "/" in bundle_id or "\\" in bundle_id or ".." in bundle_id:
+        raise HTTPException(status_code=400, detail="Invalid bundle ID")
+    bdir = os.path.join(DEMO_BUNDLES_DIR, bundle_id)
+    if not os.path.isdir(bdir):
+        raise HTTPException(status_code=404, detail=f"Demo bundle '{bundle_id}' not found")
+
+    files_data_pre: list[tuple[str, bytes]] = []
+    for fn in sorted(os.listdir(bdir)):
+        if fn == "manifest.json":
+            continue
+        fpath = os.path.join(bdir, fn)
+        if os.path.isfile(fpath):
+            with open(fpath, "rb") as f:
+                files_data_pre.append((fn, f.read()))
+
+    return _stream_audit_response(request, files_data_pre, {})
+
+
+@router.post("/api/amendment")
+async def create_amendment_addendum(request: Request):
+    """Generate a formal bilingual (EN + ZH) Contract Amendment Addendum from an AuditResult."""
     try:
         data = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
-    language = data.get("_language", "ru")
+    llm_client = _build_client_for_request(request)
+    use_llm = bool(data.get("use_llm", True))
+    addendum = generate_amendment_addendum(data, llm_client=llm_client, use_llm=use_llm)
+    return JSONResponse(sanitize_result(addendum))
+
+
+# ── Export Endpoints ─────────────────────────────────────────────────────────
+
+@router.post("/export/pdf")
+async def export_pdf(request: Request):
+    """Generate a CJK/Cyrillic/Latin-safe PDF audit report."""
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    language = data.get("_language", "en")
     try:
         pdf_bytes = generate_pdf(data, language=language)
     except Exception as e:
@@ -284,21 +430,19 @@ async def export_pdf(request: Request):
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": "attachment; filename=neuraldocs_report.pdf",
-        },
+        headers={"Content-Disposition": "attachment; filename=crosscheck_audit.pdf"},
     )
 
 
 @router.post("/export/docx")
 async def export_docx(request: Request):
-    """Generate a DOCX from NeuralDocs JSON data. Accepts the full JSON response body."""
+    """Generate a CrossCheck DOCX audit report."""
     try:
         data = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
-    language = data.get("_language", "ru")
+    language = data.get("_language", "en")
     try:
         docx_bytes = generate_docx(data, language=language)
     except Exception as e:
@@ -307,8 +451,5 @@ async def export_docx(request: Request):
     return StreamingResponse(
         io.BytesIO(docx_bytes),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={
-            "Content-Disposition": "attachment; filename=neuraldocs_report.docx",
-        },
+        headers={"Content-Disposition": "attachment; filename=crosscheck_audit.docx"},
     )
-

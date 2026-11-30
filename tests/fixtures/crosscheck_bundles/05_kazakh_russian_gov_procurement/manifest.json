@@ -1,0 +1,6 @@
+{
+  "title": "Astana Smart-Grid Procurement (KK + RU + EN)",
+  "description": "Trilingual Kazakh/Russian/English municipal procurement bundle with cross-currency Tenge vs. USD budget conflict, timeline discrepancy, and data residency clash.",
+  "languages": ["kk", "ru", "en"],
+  "expected_conflict_categories": ["budget", "timeline", "technical"]
+}
