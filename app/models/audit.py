@@ -40,6 +40,7 @@ ConflictType = Literal[
     "precedence_override",
     "spec_vs_code",
     "timeline_mismatch",
+    "policy_violation",
 ]
 
 
@@ -172,6 +173,8 @@ class AuditMetadata(BaseModel):
     total_quotes_count: int = 0
     deterministic_hints_count: int = 0
     project_name: str = ""
+    playbook: str = "general"
+    custom_rules_count: int = 0
     agent_trace: list[AgentTraceStep] = Field(default_factory=list)
 
 

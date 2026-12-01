@@ -10,5 +10,12 @@
   "vars": {
     "LLM_PROVIDER": "gemini",
     "LLM_MODEL": "gemini-4-hydrogen"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "crosscheck-db",
+      "database_id": "a43e4190-2dc9-4fad-88ec-e2e35c6fb075"
+    }
+  ]
 }

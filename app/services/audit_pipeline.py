@@ -81,6 +81,62 @@ class Agent3SynthesisOutput(BaseModel):
     clarification_draft: ClarificationDraft = Field(default_factory=ClarificationDraft)
 
 
+# ── Audit Playbooks & Custom Policy Presets ──────────────────────────────────
+
+AUDIT_PLAYBOOKS: dict[str, dict[str, Any]] = {
+    "general": {
+        "name": "General Cross-Document Audit",
+        "focus": [
+            "Budget & cross-currency parity across all documents",
+            "Timeline milestones, launch dates, and notice periods",
+            "Scope & deliverable alignment, exclusions, and change-order rules",
+            "Technical architecture, SLAs, IP ownership, and team commitments",
+        ],
+    },
+    "software_sow": {
+        "name": "Software SOW & Engineering Spec",
+        "focus": [
+            "Deployment topology (on-premise vs cloud, data residency, air-gap constraints)",
+            "Tech stack, database engine, APIs, and spec-vs-source-code configuration mismatches",
+            "Uptime SLA, response/resolution times, and acceptance testing criteria",
+            "Source code IP ownership, open-source license restrictions, and handover deliverables",
+        ],
+    },
+    "cross_border_procurement": {
+        "name": "Cross-Border Trade & Procurement",
+        "focus": [
+            "Cross-currency parity (CNY/USD/EUR/KZT/RUB) and FX fluctuation / settlement clauses",
+            "Delivery terms (Incoterms), customs clearance, VAT/withholding tax allocation",
+            "Milestone payment splits, advance deposits, performance bonds, and liquidated damages",
+            "Warranty coverage duration, spare parts, governing law, and bilingual arbitration venue",
+        ],
+    },
+    "freelance_brief": {
+        "name": "Freelance & Agency Client Brief",
+        "focus": [
+            "Exact deliverable list, out-of-scope boundaries, and maximum revision rounds",
+            "Upfront deposit, milestone sign-off payment triggers, late-payment fees, and kill fees",
+            "IP assignment timing (transfer only upon 100% final payment) and portfolio usage rights",
+            "Realistic delivery dates, client feedback turnaround SLAs, and scope-creep protections",
+        ],
+    },
+}
+
+
+def parse_custom_policy_rules(raw_rules: str) -> list[str]:
+    """Parse newline-separated custom red-line policy rules (capped at 15 rules)."""
+    if not raw_rules:
+        return []
+    rules: list[str] = []
+    for ln in str(raw_rules).splitlines():
+        cleaned = ln.strip().lstrip("-•*").strip()
+        if cleaned:
+            rules.append(cleaned[:300])
+        if len(rules) >= 15:
+            break
+    return rules
+
+
 # ── Prompts ──────────────────────────────────────────────────────────────────
 
 AGENT1_SYSTEM = """You are Agent 1 (Multilingual Claim Extractor) in CrossCheck.
@@ -106,6 +162,7 @@ You receive:
   (A) Document metadata with authority precedence ranks (1 = highest authority, e.g. Contract > SOW > Tech Spec > Proposal > Chat Notes).
   (B) Structured claims extracted from each file (with verbatim `original_quote` in the original language).
   (C) Deterministic numeric/currency/date conflict hints computed by Python.
+  (D) An `active_playbook` focus checklist and optional `custom_policy_rules` red-line rules from the reviewer.
 
 YOUR MISSION:
 1. Identify EVERY genuine cross-document contradiction across:
@@ -115,14 +172,18 @@ YOUR MISSION:
    - technical (e.g., on-premise vs public cloud, PostgreSQL vs MongoDB, spec vs source code config)
    - legal_sla (warranty length, IP ownership, uptime SLA, payment split)
    - team (conflicting headcount or responsible leads)
-2. RESPECT DOCUMENT PRECEDENCE:
-   - If two files contradict each other directly, set `conflict_type` to "direct_contradiction" (or "cross_currency_mismatch" / "timeline_mismatch" / "spec_vs_code").
+2. EVALUATE CUSTOM POLICY RULES & ACTIVE PLAYBOOK:
+   - Use `active_playbook.focus` to prioritize high-risk checks for this engagement type.
+   - If any document violates a rule in `custom_policy_rules` (e.g., warranty shorter than required, prohibited cloud deployment, unapproved payment split), flag it as a conflict with `conflict_type` = "policy_violation" and include the violating verbatim `original_quote` in `evidence`.
+   - If a mandatory `custom_policy_rules` requirement is completely absent across ALL documents, add it to `missing_and_ambiguous` with a concrete `suggested_clause`.
+3. RESPECT DOCUMENT PRECEDENCE:
+   - If two files contradict each other directly, set `conflict_type` to "direct_contradiction" (or "cross_currency_mismatch" / "timeline_mismatch" / "spec_vs_code" / "policy_violation").
    - If a lower-authority file (e.g., Chat Notes or Proposal, rank 4-5) conflicts with a higher-authority Contract/SOW (rank 1-2), note the authority hierarchy in `recommended_resolution` (and use "precedence_override" when appropriate).
    - Do NOT invent fake conflicts when documents genuinely agree (even in different languages or equivalent currencies within normal FX tolerance ~10%).
-3. Preserve the EXACT verbatim `original_quote` from the claims in every `evidence` item — NEVER paraphrase or translate `original_quote`!
-4. Also identify 0-5 genuinely important `missing_and_ambiguous` clauses (e.g. undefined IP ownership, missing acceptance criteria, vague penalty clause).
-5. Number conflicts sequentially ("C-01", "C-02", ...) and ambiguities ("A-01", "A-02", ...).
-6. Return ONLY valid JSON matching the schema."""
+4. Preserve the EXACT verbatim `original_quote` from the claims in every `evidence` item — NEVER paraphrase or translate `original_quote`!
+5. Also identify 0-5 genuinely important `missing_and_ambiguous` clauses (e.g. undefined IP ownership, missing acceptance criteria, vague penalty clause).
+6. Number conflicts sequentially ("C-01", "C-02", ...) and ambiguities ("A-01", "A-02", ...).
+7. Return ONLY valid JSON matching the schema."""
 
 AGENT3_SYSTEM = """You are Agent 3 (Risk Synthesis & Bilingual Clarification Drafter) in CrossCheck.
 Given the analyzed documents, extracted claims, and verified conflict list:
@@ -259,6 +320,8 @@ class CrossCheckPipeline:
         on_phase: Optional[Callable[[str], None]] = None,
         on_file: Optional[Callable[[str, int, int], None]] = None,
         on_agent: Optional[Callable[[dict[str, Any]], None]] = None,
+        playbook: str = "general",
+        custom_rules: str = "",
     ) -> AuditResult:
         """
         Run the complete 4-Agent CrossCheck audit on parsed documents.
@@ -267,6 +330,8 @@ class CrossCheckPipeline:
           `filename`, `content`, and optionally `detected_language`, `doc_type`,
           `precedence_rank`, `char_count`, `page_count`, `is_scanned`.
         """
+        playbook_key = playbook if playbook in AUDIT_PLAYBOOKS else "general"
+        parsed_rules = parse_custom_policy_rules(custom_rules)
         t_start = time.time()
         total_tokens = 0
         llm_calls = 0
@@ -428,6 +493,11 @@ class CrossCheckPipeline:
 
         a2_payload = {
             "documents_hierarchy": [d.model_dump() for d in doc_infos],
+            "active_playbook": {
+                "id": playbook_key,
+                **AUDIT_PLAYBOOKS[playbook_key],
+            },
+            "custom_policy_rules": parsed_rules,
             "deterministic_numeric_hints": deterministic_hints,
             "extracted_claims_by_file": compacted_claims,
         }
@@ -608,6 +678,8 @@ class CrossCheckPipeline:
                 total_quotes_count=total_quotes,
                 deterministic_hints_count=len(deterministic_hints),
                 project_name=project_name,
+                playbook=playbook_key,
+                custom_rules_count=len(parsed_rules),
                 agent_trace=agent_trace,
             ),
         )
@@ -650,7 +722,7 @@ class CrossCheckPipeline:
             if sev not in ("high", "medium", "low"):
                 sev = "medium"
             ctype = item.get("conflict_type", "direct_contradiction")
-            if ctype not in ("direct_contradiction", "cross_currency_mismatch", "precedence_override", "spec_vs_code", "timeline_mismatch"):
+            if ctype not in ("direct_contradiction", "cross_currency_mismatch", "precedence_override", "spec_vs_code", "timeline_mismatch", "policy_violation"):
                 ctype = "direct_contradiction"
             conflicts.append(
                 ConflictItem(
@@ -846,4 +918,148 @@ def generate_amendment_addendum(
         "chinese_addendum": "\n".join(zh_lines),
         "mode": "deterministic_template",
         "model": "deterministic",
+    }
+
+
+# ── Grounded Follow-Up Q&A ("Ask the Auditor") ───────────────────────────────
+
+class AskCitation(BaseModel):
+    file: str = Field(description="Exact source filename from the audited bundle.")
+    location: str = Field(default="", description="Line number such as 'line 14'.")
+    original_quote: str = Field(description="Verbatim quote from the source file in its original language.")
+    verified_in_source: bool = False
+
+
+class AskAuditorOutput(BaseModel):
+    answer: str = Field(description="Concise, grounded answer to the user's question in the same language as the question.")
+    citations: list[AskCitation] = Field(default_factory=list)
+
+
+ASK_AUDITOR_SYSTEM = """You are CrossCheck's Lead Auditor answering a follow-up question about an audited project bundle.
+Rules:
+1. Answer clearly and concisely in the SAME language as the user's question (English, Chinese, Russian, or Kazakh).
+2. Rely ONLY on the provided audit findings and raw source documents — never invent numbers, clauses, or filenames.
+3. For every factual claim you make, attach a citation entry in `citations` with exact `file`, `location` ('line N'), and VERBATIM `original_quote` copied from `_source_documents` in its original language.
+4. Return ONLY valid JSON matching the schema."""
+
+
+def _build_numbered_source_excerpt(source_docs: dict[str, str], max_total_chars: int = 45_000) -> str:
+    """Format line-numbered source excerpts capped to stay well within LLM context."""
+    if not source_docs:
+        return "(No raw source documents attached.)"
+    per_doc_limit = max(3000, max_total_chars // max(len(source_docs), 1))
+    parts: list[str] = []
+    for fname, raw in source_docs.items():
+        numbered = [f"[{idx}] {ln}" for idx, ln in enumerate(str(raw or "").splitlines(), 1)]
+        joined = "\n".join(numbered)
+        if len(joined) > per_doc_limit:
+            joined = joined[:per_doc_limit] + "\n... (truncated for Q&A context)"
+        parts.append(f"=== FILE: {fname} ===\n{joined}")
+    return "\n\n".join(parts)[:max_total_chars]
+
+
+def answer_audit_question(
+    question: str,
+    audit_data: dict[str, Any],
+    history: Optional[list[dict[str, Any]]] = None,
+    llm_client: Optional[LLMClient] = None,
+) -> dict[str, Any]:
+    """Answer a follow-up question grounded in the audit report and source documents."""
+    q = str(question or "").strip()
+    source_docs: dict[str, str] = {
+        str(k): str(v) for k, v in (audit_data.get("_source_documents") or {}).items()
+    }
+    all_corpus = "\n".join(source_docs.values())
+
+    def _verify_citations(raw_cits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        verified_list: list[dict[str, Any]] = []
+        for c in raw_cits:
+            fname = str(c.get("file", "")).strip()
+            quote = str(c.get("original_quote", "")).strip()
+            loc = str(c.get("location", "")).strip()
+            if not quote:
+                continue
+            target = source_docs.get(fname) or all_corpus
+            ok = bool(target) and (
+                verify_quote_in_source(quote, target)
+                or (fname in source_docs and verify_quote_in_source(quote, all_corpus))
+            )
+            verified_list.append(
+                {
+                    "file": fname,
+                    "location": loc,
+                    "original_quote": quote,
+                    "verified_in_source": ok,
+                }
+            )
+        return verified_list
+
+    if llm_client and llm_client.config.is_configured:
+        context_payload = {
+            "audit_summary": audit_data.get("audit_summary") or {},
+            "conflicts": [
+                {
+                    "id": c.get("id"),
+                    "severity": c.get("severity"),
+                    "category": c.get("category"),
+                    "title": c.get("title"),
+                    "explanation": c.get("explanation"),
+                    "recommended_resolution": c.get("recommended_resolution"),
+                    "resolved": c.get("resolved"),
+                    "chosen_resolution": c.get("chosen_resolution"),
+                }
+                for c in (audit_data.get("conflicts") or [])
+            ],
+            "missing_and_ambiguous": audit_data.get("missing_and_ambiguous") or [],
+            "unified_spec": audit_data.get("unified_spec") or {},
+            "recent_conversation": (history or [])[-4:],
+            "question": q,
+        }
+        source_block = _build_numbered_source_excerpt(source_docs)
+        resp = llm_client.complete_json(
+            system_prompt=ASK_AUDITOR_SYSTEM,
+            user_prompt=(
+                "AUDIT CONTEXT:\n"
+                + json.dumps(context_payload, ensure_ascii=False, indent=2)
+                + "\n\nNUMBERED SOURCE DOCUMENTS:\n"
+                + source_block
+            ),
+            json_schema=AskAuditorOutput.model_json_schema(),
+            schema_name="ask_auditor_output",
+            temperature=0.1,
+        )
+        raw_data = resp.data if isinstance(resp.data, dict) else {}
+        ans = str(raw_data.get("answer", "")).strip()
+        raw_cits = [c for c in (raw_data.get("citations") or []) if isinstance(c, dict)]
+        citations = _verify_citations(raw_cits)
+        verified_cnt = sum(1 for c in citations if c["verified_in_source"])
+        return {
+            "answer": ans or "No grounded answer generated.",
+            "citations": citations,
+            "verified_count": verified_cnt,
+            "total_citations": len(citations),
+            "model": resp.model or llm_client.config.model,
+        }
+
+    # Offline fallback when no API key is configured
+    conflicts = audit_data.get("conflicts") or []
+    cits: list[dict[str, Any]] = []
+    for c in conflicts[:3]:
+        for ev in (c.get("evidence") or [])[:1]:
+            if ev.get("original_quote"):
+                cits.append(
+                    {
+                        "file": ev.get("file", ""),
+                        "location": ev.get("location", ""),
+                        "original_quote": ev.get("original_quote", ""),
+                    }
+                )
+    verified = _verify_citations(cits)
+    summary_text = (audit_data.get("audit_summary") or {}).get("executive_verdict") or "No LLM configured for interactive Q&A."
+    return {
+        "answer": f"[Offline Summary] {summary_text} Open Conflicts: {len(conflicts)}.",
+        "citations": verified,
+        "verified_count": sum(1 for c in verified if c["verified_in_source"]),
+        "total_citations": len(verified),
+        "model": "deterministic_fallback",
     }

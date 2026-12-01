@@ -181,6 +181,45 @@
           <p class="text-xs text-slate-500 mt-1">Mix English contracts, Chinese proposals, Russian/Kazakh specs, CSV schedules &amp; code</p>
         </div>
 
+        <!-- Audit Playbook & Custom Policy Rules -->
+        <div class="mt-4 pt-4 border-t border-slate-100 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <label for="playbook-select" class="text-xs font-bold text-slate-700">Audit Playbook</label>
+            <select id="playbook-select" onchange="updatePlaybookDescription()"
+                    class="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 sm:w-72">
+              <option value="general">General Cross-Document Audit</option>
+              <option value="software_sow">Software SOW &amp; Engineering Spec</option>
+              <option value="cross_border_procurement">Cross-Border Trade &amp; Procurement</option>
+              <option value="freelance_brief">Freelance &amp; Agency Client Brief</option>
+            </select>
+          </div>
+          <p id="playbook-desc" class="text-[11px] text-slate-500">
+            Balanced checks for budget, cross-currency totals, milestones, scope, SLAs, and tech alignment.
+          </p>
+
+          <details class="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+            <summary class="text-xs font-bold text-slate-700 cursor-pointer select-none">
+              + Custom Red-Line Policy Rules (Optional)
+            </summary>
+            <div class="mt-2.5 space-y-2">
+              <label for="custom-rules-input" class="block text-[11px] text-slate-500">
+                One mandatory rule per line — Agent 2 flags violations with verbatim source quotes:
+              </label>
+              <textarea id="custom-rules-input" rows="2"
+                        placeholder="e.g. Warranty must be >= 60 days&#10;Data hosting must stay On-Premise"
+                        class="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:border-sky-600"></textarea>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" onclick="addExampleRule('Warranty period must be at least 60 days')"
+                        class="text-[10.5px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:border-sky-400 cursor-pointer">+ Warranty &ge; 60d</button>
+                <button type="button" onclick="addExampleRule('Deployment must be On-Premise (no public cloud)')"
+                        class="text-[10.5px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:border-sky-400 cursor-pointer">+ On-Premise only</button>
+                <button type="button" onclick="addExampleRule('IP transfers only upon 100% final payment')"
+                        class="text-[10.5px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:border-sky-400 cursor-pointer">+ IP on final payment</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
         <!-- Selected Files List with Precedence Selector -->
         <div id="file-queue-wrap" class="hidden mt-5">
           <div class="flex items-center justify-between mb-2">
@@ -250,6 +289,29 @@
             <div id="bench-maxchars" class="mono text-lg font-extrabold text-slate-900 mt-0.5">—</div>
           </div>
         </div>
+      </div>
+
+      <!-- Live Pilot Telemetry Card (Cloudflare D1 /api/stats/pilot) -->
+      <div id="pilot-stats-card" class="hidden bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Live Pilot Validation Telemetry (D1)</div>
+          <span class="mono text-[10px] text-slate-400">Real user runs &amp; ratings</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2.5 text-xs">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-[10px] font-bold uppercase text-slate-500">Audits Run</div>
+            <div id="pilot-audits" class="mono text-lg font-extrabold text-slate-900 mt-0.5">0</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-[10px] font-bold uppercase text-slate-500">Pilot Reviews</div>
+            <div id="pilot-reviews" class="mono text-lg font-extrabold text-slate-900 mt-0.5">0</div>
+          </div>
+          <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+            <div class="text-[10px] font-bold uppercase text-amber-700">Avg Rating</div>
+            <div id="pilot-rating" class="mono text-lg font-extrabold text-amber-900 mt-0.5">—</div>
+          </div>
+        </div>
+        <div id="pilot-recent-wrap" class="hidden mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1"></div>
       </div>
       </div>
 
@@ -342,6 +404,12 @@
     </div>
 
     <div id="report-body" class="hidden space-y-5">
+      <!-- Read-Only Shared Banner -->
+      <div id="shared-banner" class="hidden rounded-xl bg-sky-50 border border-sky-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-900">
+        <span><strong>Shared Audit Report:</strong> Read-only link with interactive Source Inspector, CSV &amp; PDF export, and Grounded Q&amp;A.</span>
+        <button type="button" onclick="switchView('upload')" class="px-3 py-1 rounded-lg bg-sky-700 text-white font-bold cursor-pointer">Run Your Own Audit</button>
+      </div>
+
       <!-- Executive Risk Header Card -->
       <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
         <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -351,6 +419,9 @@
               <span id="rep-grounding-badge" class="mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 ✓ 100% Quotes Grounded
               </span>
+              <span id="rep-playbook-badge" class="hidden mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                playbook: general
+              </span>
               <span id="rep-model-badge" class="mono text-[11px] text-slate-500 px-2 py-0.5 rounded-full bg-slate-100">gemini</span>
             </div>
             <h1 id="rep-project-name" class="text-2xl font-extrabold text-slate-900 tracking-tight">Project Audit</h1>
@@ -358,6 +429,9 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button id="btn-share-report" onclick="shareCurrentReport()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition cursor-pointer">
+              Share Report Link
+            </button>
             <button onclick="exportReport('pdf')" class="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition cursor-pointer">
               Export PDF
             </button>
@@ -371,6 +445,15 @@
               Copy JSON
             </button>
           </div>
+        </div>
+
+        <!-- Copyable Share URL Bar -->
+        <div id="share-link-bar" class="hidden mt-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="min-w-0 flex-1">
+            <span class="font-bold text-indigo-900">Public Share Link (copied):</span>
+            <a id="share-link-href" href="#" target="_blank" rel="noopener" class="mono text-indigo-700 underline break-all ml-1"></a>
+          </div>
+          <button type="button" onclick="copyShareUrl()" class="px-2.5 py-1 rounded-lg bg-white border border-indigo-300 text-indigo-800 font-bold cursor-pointer shrink-0">Copy URL</button>
         </div>
 
         <!-- KPI Strip -->
@@ -419,6 +502,9 @@
         </button>
         <button id="sub-btn-spec" onclick="switchSubView('spec')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
           Unified Master Spec
+        </button>
+        <button id="sub-btn-ask" onclick="switchSubView('ask')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
+          Ask the Auditor
         </button>
         <button id="sub-btn-trace" onclick="switchSubView('trace')" class="sub-tab px-3.5 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:bg-slate-200/70">
           4-Agent Trace
@@ -503,11 +589,80 @@
         <div id="unified-spec-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </div>
 
-      <!-- Subview 5: 4-Agent Execution Trace -->
+      <!-- Subview 5: Ask the Auditor (Grounded Follow-Up Q&A) -->
+      <div id="subview-ask" class="subview">
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Grounded in Verbatim Source Citations</span>
+            <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Ask the Auditor</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Ask in English, 中文, Русский, or Қазақша — every answer returns clickable verified source quotes.</p>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="setAskPrompt('Which document sets the tightest delivery deadline and why?')"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-sky-100 text-slate-700 font-medium cursor-pointer">Tightest deadline?</button>
+            <button type="button" onclick="setAskPrompt('What is the biggest legal or IP ownership risk before signing?')"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-sky-100 text-slate-700 font-medium cursor-pointer">Biggest legal/IP risk?</button>
+            <button type="button" onclick="setAskPrompt('Draft a reconciled milestone payment table in English and Chinese.')"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-sky-100 text-slate-700 font-medium cursor-pointer">Reconciled payment table (EN/中文)</button>
+            <button type="button" onclick="setAskPrompt('请用中文总结金额和付款方式的所有差异。')"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-sky-100 text-slate-700 font-medium cursor-pointer">中文总结预算差异</button>
+          </div>
+
+          <div id="ask-chat-log" class="space-y-3 max-h-96 overflow-y-auto bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div class="text-xs text-slate-400 text-center py-6">Ask any question about this bundle to get cited answers linked directly to the Source Inspector.</div>
+          </div>
+
+          <form onsubmit="event.preventDefault(); askAuditorQuestion();" class="flex gap-2">
+            <input id="ask-input" type="text" placeholder="Ask a follow-up question about clauses, FX amounts, warranties, or code mismatches…"
+                   class="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-sky-600">
+            <button id="btn-ask-submit" type="submit"
+                    class="px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition cursor-pointer shrink-0">
+              Ask &rarr;
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Subview 6: 4-Agent Execution Trace -->
       <div id="subview-trace" class="subview">
         <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4">4-Agent Execution Telemetry</h3>
           <div id="agent-trace-table" class="space-y-3"></div>
+        </div>
+      </div>
+
+      <!-- Built-In Pilot Feedback & Rating Widget (stored in Cloudflare D1) -->
+      <div id="pilot-feedback-card" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-sky-700">Pilot User Validation</span>
+            <h3 class="text-sm font-extrabold text-slate-900">How useful was this CrossCheck audit?</h3>
+            <p class="text-xs text-slate-500">Your rating is stored anonymously to improve conflict accuracy &amp; document real-world impact.</p>
+          </div>
+          <div class="flex items-center gap-1" id="fb-stars">
+            <button type="button" data-star="1" onclick="setFeedbackRating(1)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer leading-none">★</button>
+            <button type="button" data-star="2" onclick="setFeedbackRating(2)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer leading-none">★</button>
+            <button type="button" data-star="3" onclick="setFeedbackRating(3)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer leading-none">★</button>
+            <button type="button" data-star="4" onclick="setFeedbackRating(4)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer leading-none">★</button>
+            <button type="button" data-star="5" onclick="setFeedbackRating(5)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer leading-none">★</button>
+          </div>
+        </div>
+        <div class="mt-3 flex flex-col sm:flex-row gap-2">
+          <select id="fb-role" aria-label="Reviewer Role" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 sm:w-44">
+            <option value="founder">Founder / Operator</option>
+            <option value="pm">Product / Project Mgr</option>
+            <option value="freelancer">Freelancer / Agency</option>
+            <option value="legal">Legal / Procurement</option>
+            <option value="student">Researcher / Student</option>
+            <option value="judge">Competition Judge</option>
+          </select>
+          <input id="fb-comment" type="text" placeholder="Optional note — did CrossCheck catch a real mismatch or save time?"
+                 class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-sky-600">
+          <button id="btn-submit-feedback" type="button" onclick="submitPilotFeedback()"
+                  class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer shrink-0">
+            Submit Feedback
+          </button>
         </div>
       </div>
     </div>
@@ -660,6 +815,10 @@ let currentEmailLang = 'en';
 let resolvingConflictIndex = null;
 let serverConfig = null;
 let clientOverrides = { provider: '', model: '', apiKey: '', baseUrl: '' };
+let askHistory = [];
+let askCitationsRegistry = [];
+let selectedFeedbackRating = 0;
+let lastShareUrl = '';
 
 function getSessionId() {
   let sid = localStorage.getItem('crosscheck_session_id');
@@ -729,7 +888,7 @@ function switchView(name) {
 function switchSubView(name) {
   document.querySelectorAll('.subview').forEach(v => v.classList.remove('active'));
   document.getElementById('subview-' + name)?.classList.add('active');
-  ['conflicts', 'ambiguities', 'email', 'spec', 'trace'].forEach(k => {
+  ['conflicts', 'ambiguities', 'email', 'spec', 'ask', 'trace'].forEach(k => {
     const btn = document.getElementById('sub-btn-' + k);
     if (!btn) return;
     btn.className = k === name
@@ -738,9 +897,61 @@ function switchSubView(name) {
   });
 }
 
-// ── INITIAL LOAD: CONFIG, DEMO BUNDLES, ARCHIVE ──────────────────────────────
+// ── INITIAL LOAD: CONFIG, DEMO BUNDLES, ARCHIVE, SHARED REPORT ───────────────
 async function initApp() {
-  await Promise.all([loadConfig(), loadDemoBundles(), loadBenchmarkSummary(), refreshArchive()]);
+  await Promise.all([loadConfig(), loadDemoBundles(), loadBenchmarkSummary(), loadPilotStats(), refreshArchive()]);
+  const reportId = new URLSearchParams(window.location.search).get('report');
+  if (reportId) {
+    await loadSharedReport(reportId);
+  }
+}
+
+const PLAYBOOK_DESCRIPTIONS = {
+  general: 'Balanced checks for budget, cross-currency totals, milestones, scope, SLAs, and tech alignment.',
+  software_sow: 'Focuses on On-Premise vs Cloud deployment, DB/API spec-vs-code mismatches, uptime SLA & IP ownership.',
+  cross_border_procurement: 'Focuses on FX parity (CNY/USD/KZT/EUR/RUB), Incoterms, customs/VAT, payment splits & arbitration.',
+  freelance_brief: 'Focuses on deliverable caps, revision rounds, deposit/kill-fee terms & IP transfer upon final payment.',
+};
+
+function updatePlaybookDescription() {
+  const val = document.getElementById('playbook-select')?.value || 'general';
+  const el = document.getElementById('playbook-desc');
+  if (el) el.textContent = PLAYBOOK_DESCRIPTIONS[val] || PLAYBOOK_DESCRIPTIONS.general;
+}
+
+function addExampleRule(rule) {
+  const ta = document.getElementById('custom-rules-input');
+  if (!ta) return;
+  const cur = ta.value.trim();
+  if (cur.toLowerCase().includes(rule.toLowerCase())) return;
+  ta.value = cur ? `${cur}\n${rule}` : rule;
+}
+
+function getSelectedPlaybookAndRules() {
+  return {
+    playbook: document.getElementById('playbook-select')?.value || 'general',
+    custom_rules: (document.getElementById('custom-rules-input')?.value || '').trim(),
+  };
+}
+
+async function loadPilotStats() {
+  try {
+    const resp = await fetch('/api/stats/pilot');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    document.getElementById('pilot-stats-card')?.classList.remove('hidden');
+    document.getElementById('pilot-audits').textContent = String(data.total_audits ?? 0);
+    document.getElementById('pilot-reviews').textContent = String(data.total_feedback ?? 0);
+    document.getElementById('pilot-rating').textContent = data.avg_rating ? `${data.avg_rating} ★` : '—';
+    const recent = data.recent_feedback || [];
+    const wrap = document.getElementById('pilot-recent-wrap');
+    if (wrap && recent.length) {
+      wrap.innerHTML = recent.slice(0, 2).map(r =>
+        `<div class="truncate">★${r.rating} · <span class="font-semibold">${escHtml(r.role)}</span>: “${escHtml(r.comment)}”</div>`
+      ).join('');
+      wrap.classList.remove('hidden');
+    }
+  } catch (_) {}
 }
 
 async function loadBenchmarkSummary() {
@@ -1133,10 +1344,13 @@ async function startUploadedAudit() {
   resetProgressUI();
   try {
     const isEdge = serverConfig?.runtime === 'edge';
+    const { playbook, custom_rules } = getSelectedPlaybookAndRules();
     // Route single .zip bundle cleanly to /api/audit/zip on Python backend, or unpack in browser on Edge
     if (!isEdge && selectedFiles.length === 1 && selectedFiles[0].file.name.toLowerCase().endsWith('.zip')) {
       const fd = new FormData();
       fd.append('archive', selectedFiles[0].file);
+      fd.append('playbook', playbook);
+      fd.append('custom_rules', custom_rules);
       const resp = await fetch('/api/audit/zip', {
         method: 'POST',
         headers: buildRequestHeaders(),
@@ -1156,6 +1370,8 @@ async function startUploadedAudit() {
       precedence[item.file.name] = item.rank;
     }
     fd.append('precedence', JSON.stringify(precedence));
+    fd.append('playbook', playbook);
+    fd.append('custom_rules', custom_rules);
     const extraHeaders = isEdge ? { 'X-Pre-Extracted': 'true' } : {};
     const resp = await fetch('/api/audit', {
       method: 'POST',
@@ -1172,9 +1388,11 @@ async function startUploadedAudit() {
 async function runDemoBundle(bundleId) {
   resetProgressUI();
   try {
+    const { playbook, custom_rules } = getSelectedPlaybookAndRules();
     const resp = await fetch(`/api/audit/demo/${encodeURIComponent(bundleId)}`, {
       method: 'POST',
-      headers: buildRequestHeaders(),
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ playbook, custom_rules }),
     });
     await consumeAuditStream(resp);
   } catch (e) {
@@ -1212,7 +1430,19 @@ function recalcLocalRiskScore(data) {
 function renderAuditReport(data) {
   currentAuditData = data;
   lastAddendumData = null;
+  askHistory = [];
+  askCitationsRegistry = [];
+  lastShareUrl = '';
   document.getElementById('addendum-box')?.classList.add('hidden');
+  document.getElementById('share-link-bar')?.classList.add('hidden');
+  document.getElementById('shared-banner')?.classList.toggle('hidden', !data._read_only_shared);
+  const askLog = document.getElementById('ask-chat-log');
+  if (askLog) {
+    askLog.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">Ask any question about this bundle to get cited answers linked directly to the Source Inspector.</div>';
+  }
+  setFeedbackRating(0);
+  const fbComment = document.getElementById('fb-comment');
+  if (fbComment) fbComment.value = '';
   document.getElementById('report-empty').classList.add('hidden');
   document.getElementById('report-body').classList.remove('hidden');
 
@@ -1226,6 +1456,16 @@ function renderAuditReport(data) {
 
   document.getElementById('rep-project-name').textContent = summary.project_name || 'CrossCheck Audit';
   document.getElementById('rep-verdict').textContent = summary.executive_verdict || '';
+
+  const pbBadge = document.getElementById('rep-playbook-badge');
+  if (pbBadge) {
+    if (meta.playbook) {
+      pbBadge.textContent = `playbook: ${meta.playbook}${meta.custom_rules_count ? ` (+${meta.custom_rules_count} rules)` : ''}`;
+      pbBadge.classList.remove('hidden');
+    } else {
+      pbBadge.classList.add('hidden');
+    }
+  }
 
   // Risk badge colors
   const lvl = (summary.risk_level || 'low').toLowerCase();
@@ -1971,6 +2211,182 @@ function resetSettings() {
   updateProviderBadge();
   closeSettingsDrawer();
   showToast('Reverted to server .env defaults');
+}
+
+// ── ASK THE AUDITOR (GROUNDED FOLLOW-UP Q&A) ─────────────────────────────────
+function setAskPrompt(txt) {
+  const input = document.getElementById('ask-input');
+  if (!input) return;
+  input.value = txt;
+  input.focus();
+}
+
+function inspectAskCitation(idx) {
+  const c = askCitationsRegistry[idx];
+  if (c) openSourceViewer(c.file, c.location || '', c.original_quote || '');
+}
+
+async function askAuditorQuestion() {
+  if (!currentAuditData) return;
+  const input = document.getElementById('ask-input');
+  const btn = document.getElementById('btn-ask-submit');
+  const log = document.getElementById('ask-chat-log');
+  const q = (input?.value || '').trim();
+  if (!q) return;
+
+  if (askHistory.length === 0) log.innerHTML = '';
+  input.value = '';
+  btn.disabled = true;
+  btn.textContent = 'Thinking…';
+
+  const qNode = document.createElement('div');
+  qNode.className = 'p-3 rounded-xl bg-sky-700 text-white text-xs font-medium ml-8';
+  qNode.textContent = q;
+  log.appendChild(qNode);
+
+  const pendingNode = document.createElement('div');
+  pendingNode.className = 'p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-400 mr-8';
+  pendingNode.textContent = 'Auditing source documents & verifying citations…';
+  log.appendChild(pendingNode);
+  log.scrollTop = log.scrollHeight;
+
+  try {
+    const resp = await fetch('/api/ask', {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        question: q,
+        audit_data: currentAuditData,
+        history: askHistory,
+      }),
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try { const e = await resp.json(); msg = e.detail || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const res = await resp.json();
+    askHistory.push({ role: 'user', text: q }, { role: 'auditor', text: res.answer });
+
+    const cits = res.citations || [];
+    const citPills = cits.map(c => {
+      const regIdx = askCitationsRegistry.push(c) - 1;
+      const hasSrc = Boolean(currentAuditData?._source_documents?.[c.file]);
+      const badgeCls = c.verified_in_source
+        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+        : 'bg-amber-50 text-amber-800 border-amber-200';
+      const mark = c.verified_in_source ? '✓' : '⚠';
+      return `<button type="button" ${hasSrc ? `onclick="inspectAskCitation(${regIdx})"` : ''}
+                      class="text-left inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${badgeCls} text-[11px] hover:border-sky-500 cursor-pointer">
+                <span class="mono font-bold">${mark} ${escHtml(c.file)}${c.location ? ' · ' + escHtml(c.location) : ''}</span>
+                <span class="truncate max-w-[220px]">“${escHtml(c.original_quote)}”</span>
+              </button>`;
+    }).join('');
+
+    pendingNode.className = 'p-3.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 mr-4 space-y-2 shadow-2xs';
+    pendingNode.innerHTML = `
+      <div class="whitespace-pre-wrap leading-relaxed">${escHtml(res.answer || '')}</div>
+      ${citPills ? `<div class="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">${citPills}</div>` : ''}
+      <div class="mono text-[10px] text-slate-400">Model: ${escHtml(res.model || '')} · Verified citations: ${res.verified_count ?? 0}/${res.total_citations ?? 0}</div>
+    `;
+  } catch (e) {
+    pendingNode.className = 'p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800';
+    pendingNode.textContent = e.message || String(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Ask →';
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+// ── 1-CLICK SHAREABLE REPORT LINKS & PILOT FEEDBACK ──────────────────────────
+async function shareCurrentReport() {
+  if (!currentAuditData) return;
+  const archiveName = currentArchiveFilename || currentAuditData._archive_filename || `shared_${Date.now()}.json`;
+  const btn = document.getElementById('btn-share-report');
+  if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+  try {
+    const resp = await fetch(`/api/share/${encodeURIComponent(archiveName)}`, {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(currentAuditData),
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try { const e = await resp.json(); msg = e.detail || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const data = await resp.json();
+    lastShareUrl = data.share_url;
+    const bar = document.getElementById('share-link-bar');
+    const href = document.getElementById('share-link-href');
+    if (href) { href.href = lastShareUrl; href.textContent = lastShareUrl; }
+    bar?.classList.remove('hidden');
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(lastShareUrl); } catch (_) {}
+    }
+    showToast('Shareable report URL copied!');
+  } catch (e) {
+    showError(e.message || String(e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Share Report Link'; }
+  }
+}
+
+function copyShareUrl() {
+  if (!lastShareUrl) return;
+  navigator.clipboard?.writeText(lastShareUrl);
+  showToast('Copied public report URL');
+}
+
+async function loadSharedReport(shareId) {
+  try {
+    const resp = await fetch(`/api/shared/${encodeURIComponent(shareId)}`);
+    if (!resp.ok) throw new Error('Shared report link was not found or expired.');
+    const data = await resp.json();
+    currentArchiveFilename = data._archive_filename || null;
+    renderAuditReport(data);
+    switchSubView('conflicts');
+    switchView('report');
+    showToast('Loaded shared CrossCheck report');
+  } catch (e) {
+    showError(e.message || String(e));
+  }
+}
+
+function setFeedbackRating(n) {
+  selectedFeedbackRating = n;
+  document.querySelectorAll('.fb-star').forEach(btn => {
+    const starVal = parseInt(btn.dataset.star || '0', 10);
+    btn.classList.toggle('text-amber-400', starVal <= n);
+    btn.classList.toggle('text-slate-300', starVal > n);
+  });
+}
+
+async function submitPilotFeedback() {
+  if (!selectedFeedbackRating) {
+    showToast('Please select 1 to 5 stars first');
+    return;
+  }
+  const btn = document.getElementById('btn-submit-feedback');
+  const role = document.getElementById('fb-role')?.value || 'other';
+  const comment = (document.getElementById('fb-comment')?.value || '').trim();
+  const auditId = currentArchiveFilename || currentAuditData?._archive_filename || '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const resp = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ audit_id: auditId, rating: selectedFeedbackRating, role, comment }),
+    });
+    if (!resp.ok) throw new Error(`Feedback HTTP ${resp.status}`);
+    showToast('Thank you! Feedback recorded.');
+    loadPilotStats();
+  } catch (e) {
+    showError(e.message || String(e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Submit Feedback'; }
+  }
 }
 
 initApp();

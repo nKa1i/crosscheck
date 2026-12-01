@@ -34,8 +34,141 @@ const GEMINI_FALLBACK_MODELS = [
   "gemini-3.1-flash-lite",
 ];
 
-// In-memory session archive store (persists across warm Worker requests)
+// In-memory session archive store (fallback when D1 is unavailable or local cache)
 const SESSION_ARCHIVES = new Map();
+const SHARED_ARCHIVES = new Map();
+
+const AUDIT_PLAYBOOKS = {
+  general: {
+    name: "General Cross-Document Audit",
+    focus: [
+      "Budget & cross-currency parity across all documents",
+      "Timeline milestones, launch dates, and notice periods",
+      "Scope & deliverable alignment, exclusions, and change-order rules",
+      "Technical architecture, SLAs, IP ownership, and team commitments",
+    ],
+  },
+  software_sow: {
+    name: "Software SOW & Engineering Spec",
+    focus: [
+      "Deployment topology (on-premise vs cloud, data residency, air-gap constraints)",
+      "Tech stack, database engine, APIs, and spec-vs-source-code configuration mismatches",
+      "Uptime SLA, response/resolution times, and acceptance testing criteria",
+      "Source code IP ownership, open-source license restrictions, and handover deliverables",
+    ],
+  },
+  cross_border_procurement: {
+    name: "Cross-Border Trade & Procurement",
+    focus: [
+      "Cross-currency parity (CNY/USD/EUR/KZT/RUB) and FX fluctuation / settlement clauses",
+      "Delivery terms (Incoterms), customs clearance, VAT/withholding tax allocation",
+      "Milestone payment splits, advance deposits, performance bonds, and liquidated damages",
+      "Warranty coverage duration, spare parts, governing law, and bilingual arbitration venue",
+    ],
+  },
+  freelance_brief: {
+    name: "Freelance & Agency Client Brief",
+    focus: [
+      "Exact deliverable list, out-of-scope boundaries, and maximum revision rounds",
+      "Upfront deposit, milestone sign-off payment triggers, late-payment fees, and kill fees",
+      "IP assignment timing (transfer only upon 100% final payment) and portfolio usage rights",
+      "Realistic delivery dates, client feedback turnaround SLAs, and scope-creep protections",
+    ],
+  },
+};
+
+function parseCustomPolicyRules(rawRules) {
+  if (!rawRules) return [];
+  const rules = [];
+  for (const ln of String(rawRules).split(/\r?\n/)) {
+    const cleaned = ln.trim().replace(/^[-•*]+\s*/, "").trim();
+    if (cleaned) rules.push(cleaned.slice(0, 300));
+    if (rules.length >= 15) break;
+  }
+  return rules;
+}
+
+function makeShareId() {
+  return (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`).slice(0, 10);
+}
+
+function serializeAuditForD1(result) {
+  let clone = result;
+  let jsonStr = JSON.stringify(clone);
+  if (jsonStr.length > 820000 && clone && clone._source_documents) {
+    const trimmedSources = {};
+    for (const [k, v] of Object.entries(clone._source_documents)) {
+      trimmedSources[k] = String(v || "").slice(0, 25000);
+    }
+    clone = { ...clone, _source_documents: trimmedSources };
+    jsonStr = JSON.stringify(clone);
+  }
+  return jsonStr;
+}
+
+async function saveAuditToD1(env, sessionId, archiveName, result, isPublic = null) {
+  if (!env?.DB) return;
+  const now = new Date().toISOString();
+  const summary = result.audit_summary || {};
+  const meta = result.metadata || {};
+  const conflicts = Array.isArray(result.conflicts) ? result.conflicts : [];
+  const resolvedCount = conflicts.filter((c) => c.resolved).length;
+  const shareId = result._share_id || makeShareId();
+  result._share_id = shareId;
+  const payloadJson = serializeAuditForD1(result);
+
+  if (isPublic === null) {
+    await env.DB.prepare(
+      `INSERT INTO audits (id, share_id, session_id, project_name, playbook, risk_score, risk_level, conflicts_count, resolved_count, model_name, payload_json, is_public, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12)
+       ON CONFLICT(id) DO UPDATE SET
+         project_name = excluded.project_name,
+         risk_score = excluded.risk_score,
+         risk_level = excluded.risk_level,
+         conflicts_count = excluded.conflicts_count,
+         resolved_count = excluded.resolved_count,
+         payload_json = excluded.payload_json,
+         updated_at = excluded.updated_at`
+    ).bind(
+      archiveName,
+      shareId,
+      sessionId,
+      String(summary.project_name || "CrossCheck Audit").slice(0, 120),
+      String(meta.playbook || "general"),
+      Number(summary.risk_score || 0),
+      String(summary.risk_level || "low"),
+      conflicts.length,
+      resolvedCount,
+      String(meta.model_name || ""),
+      payloadJson,
+      now
+    ).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO audits (id, share_id, session_id, project_name, playbook, risk_score, risk_level, conflicts_count, resolved_count, model_name, payload_json, is_public, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+       ON CONFLICT(id) DO UPDATE SET
+         share_id = excluded.share_id,
+         payload_json = excluded.payload_json,
+         is_public = excluded.is_public,
+         updated_at = excluded.updated_at`
+    ).bind(
+      archiveName,
+      shareId,
+      sessionId,
+      String(summary.project_name || "CrossCheck Audit").slice(0, 120),
+      String(meta.playbook || "general"),
+      Number(summary.risk_score || 0),
+      String(summary.risk_level || "low"),
+      conflicts.length,
+      resolvedCount,
+      String(meta.model_name || ""),
+      payloadJson,
+      isPublic ? 1 : 0,
+      now
+    ).run();
+  }
+}
 
 function jsonResponse(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -436,9 +569,10 @@ Return JSON:
 }`;
 
 const AGENT2_PROMPT = `You are Agent 2 (Hybrid Contradiction Hunter) in CrossCheck.
-Using documents_hierarchy (1=highest authority), deterministic_numeric_hints, and extracted_claims_by_file:
-Identify EVERY genuine cross-document contradiction (budget/cross-currency, timeline, scope, technical, spec-vs-code, legal/SLA) and 0-5 missing/ambiguous clauses.
-Do NOT invent conflicts when documents agree. Preserve EXACT verbatim original_quote in every evidence item.
+Using documents_hierarchy (1=highest authority), active_playbook, custom_policy_rules, deterministic_numeric_hints, and extracted_claims_by_file:
+1. Identify EVERY genuine cross-document contradiction (budget/cross-currency, timeline, scope, technical, spec-vs-code, legal/SLA) and 0-5 missing/ambiguous clauses.
+2. Check active_playbook.focus areas carefully. If any document violates a rule in custom_policy_rules, flag it as a conflict with conflict_type = "policy_violation" and include the violating verbatim original_quote in evidence; if a mandatory custom rule is missing across all docs, add it to missing_and_ambiguous.
+3. Do NOT invent conflicts when documents agree. Preserve EXACT verbatim original_quote in every evidence item.
 Return JSON:
 {
   "conflicts": [
@@ -446,7 +580,7 @@ Return JSON:
       "id": "C-01",
       "category": "budget|timeline|scope|technical|legal_sla|deliverable|team",
       "severity": "high|medium|low",
-      "conflict_type": "direct_contradiction|cross_currency_mismatch|precedence_override|spec_vs_code|timeline_mismatch",
+      "conflict_type": "direct_contradiction|cross_currency_mismatch|precedence_override|spec_vs_code|timeline_mismatch|policy_violation",
       "title": "short title",
       "explanation": "why these sources contradict",
       "evidence": [
@@ -522,10 +656,13 @@ function sseChunk(event, data) {
   return `event: ${event}\ndata: ${payload}\n\n`;
 }
 
-function streamAudit(request, env, parsedFiles) {
+function streamAudit(request, env, parsedFiles, options = {}) {
   const cfg = resolveRequestConfig(request, env);
   const sessionId = getSessionId(request);
   const encoder = new TextEncoder();
+  const rawPlaybook = String(options.playbook || "general");
+  const playbookKey = AUDIT_PLAYBOOKS[rawPlaybook] ? rawPlaybook : "general";
+  const customPolicyRules = parseCustomPolicyRules(options.customRules || "");
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -608,7 +745,13 @@ function streamAudit(request, env, parsedFiles) {
         const a2 = await callLLMJson(
           cfg,
           AGENT2_PROMPT,
-          JSON.stringify({ documents_hierarchy: docInfos, deterministic_numeric_hints: hints, extracted_claims_by_file: extractedPerFile }, null, 2),
+          JSON.stringify({
+            documents_hierarchy: docInfos,
+            active_playbook: { id: playbookKey, ...AUDIT_PLAYBOOKS[playbookKey] },
+            custom_policy_rules: customPolicyRules,
+            deterministic_numeric_hints: hints,
+            extracted_claims_by_file: extractedPerFile,
+          }, null, 2),
           0.0
         );
         llmCalls++;
@@ -698,6 +841,7 @@ function streamAudit(request, env, parsedFiles) {
         send("agent_trace", step4);
 
         const archiveName = `audit_${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15)}_${Math.random().toString(16).slice(2, 8)}.json`;
+        const shareId = makeShareId();
         const result = {
           schema_version: "2.0",
           audit_summary: {
@@ -723,15 +867,23 @@ function streamAudit(request, env, parsedFiles) {
             total_quotes_count: totalQuotes,
             deterministic_hints_count: hints.length,
             project_name: projectName,
+            playbook: playbookKey,
+            custom_rules_count: customPolicyRules.length,
             agent_trace: agentTrace,
           },
           _archive_filename: archiveName,
+          _share_id: shareId,
           _source_documents: Object.fromEntries(
             parsedFiles.map((f) => [f.filename, String(f.content || "").slice(0, 80000)])
           ),
         };
 
         getSessionStore(sessionId).set(archiveName, result);
+        try {
+          await saveAuditToD1(env, sessionId, archiveName, result);
+        } catch (dbErr) {
+          console.error("D1 saveAuditToD1 warning:", dbErr);
+        }
         send("done", result);
       } catch (err) {
         send("error", err?.message || String(err));
@@ -858,6 +1010,19 @@ export default {
       const bundle = (fixtures.bundles || []).find((b) => b.id === bundleId);
       if (!bundle) return jsonResponse({ detail: `Demo bundle '${bundleId}' not found` }, 404);
 
+      let playbook = "general";
+      let customRules = "";
+      try {
+        const rawBody = await request.text();
+        if (rawBody) {
+          const parsedBody = JSON.parse(rawBody);
+          if (parsedBody && typeof parsedBody === "object") {
+            playbook = String(parsedBody.playbook || "general");
+            customRules = String(parsedBody.custom_rules || "");
+          }
+        }
+      } catch (_) {}
+
       const parsedFiles = bundle.files.map((f) => {
         const content = f.filename.toLowerCase().endsWith(".csv") ? parseCsvText(f.content) : f.content;
         const [docType, rank] = inferDocTypeAndPrecedence(f.filename, content);
@@ -869,13 +1034,15 @@ export default {
           precedence_rank: rank,
         };
       });
-      return streamAudit(request, env, parsedFiles);
+      return streamAudit(request, env, parsedFiles, { playbook, customRules });
     }
 
     if (method === "POST" && (path === "/api/audit" || path === "/generate_document")) {
       const formData = await request.formData();
       const uploaded = formData.getAll("files");
       const isPreExtracted = request.headers.get("X-Pre-Extracted") === "true";
+      const playbook = String(formData.get("playbook") || "general");
+      const customRules = String(formData.get("custom_rules") || "");
       let precedenceMap = {};
       try {
         const pRaw = formData.get("precedence");
@@ -903,7 +1070,7 @@ export default {
         });
       }
       if (!parsedFiles.length) return jsonResponse({ detail: "No readable text/code files uploaded." }, 400);
-      return streamAudit(request, env, parsedFiles);
+      return streamAudit(request, env, parsedFiles, { playbook, customRules });
     }
 
     if (method === "POST" && path === "/api/ocr") {
@@ -965,23 +1132,265 @@ export default {
     }
 
     if (method === "GET" && path === "/api/samples") {
-      const store = getSessionStore(getSessionId(request));
+      const sessionId = getSessionId(request);
+      if (env?.DB) {
+        try {
+          const rows = await env.DB.prepare(
+            "SELECT id FROM audits WHERE session_id = ?1 ORDER BY created_at ASC LIMIT 50"
+          ).bind(sessionId).all();
+          const dbFiles = (rows.results || []).map((r) => r.id);
+          if (dbFiles.length) {
+            return jsonResponse({ files: dbFiles, count: dbFiles.length });
+          }
+        } catch (err) {
+          console.error("D1 /api/samples error:", err);
+        }
+      }
+      const store = getSessionStore(sessionId);
       const files = [...store.keys()].sort();
       return jsonResponse({ files, count: files.length });
     }
 
     if (path.startsWith("/api/samples/")) {
       const fn = decodeURIComponent(path.slice("/api/samples/".length));
-      const store = getSessionStore(getSessionId(request));
+      const sessionId = getSessionId(request);
+      const store = getSessionStore(sessionId);
       if (method === "GET") {
+        if (env?.DB) {
+          try {
+            const row = await env.DB.prepare(
+              "SELECT payload_json FROM audits WHERE id = ?1 AND session_id = ?2 LIMIT 1"
+            ).bind(fn, sessionId).first();
+            if (row?.payload_json) {
+              return jsonResponse(JSON.parse(row.payload_json));
+            }
+          } catch (err) {
+            console.error("D1 GET sample error:", err);
+          }
+        }
         if (!store.has(fn)) return jsonResponse({ detail: "File not found" }, 404);
         return jsonResponse(store.get(fn));
       }
       if (method === "PATCH") {
         const updated = await request.json();
         store.set(fn, updated);
+        if (env?.DB) {
+          try {
+            await saveAuditToD1(env, sessionId, fn, updated);
+          } catch (err) {
+            console.error("D1 PATCH sample error:", err);
+          }
+        }
         return jsonResponse({ ok: true });
       }
+    }
+
+    if (method === "POST" && path === "/api/ask") {
+      const cfg = resolveRequestConfig(request, env);
+      const body = await request.json();
+      const question = String(body?.question || "").trim();
+      if (!question) return jsonResponse({ detail: "Question cannot be empty." }, 400);
+      if (question.length > 1000) return jsonResponse({ detail: "Question exceeds 1000 characters." }, 400);
+      const auditData = body?.audit_data || {};
+      const history = Array.isArray(body?.history) ? body.history.slice(-4) : [];
+      const sourceDocs = auditData._source_documents || {};
+      const allCorpus = Object.values(sourceDocs).join("\n");
+
+      const verifyCitations = (rawCits) => {
+        const out = [];
+        for (const c of (rawCits || [])) {
+          if (!c || typeof c !== "object") continue;
+          const file = String(c.file || "").trim();
+          const quote = String(c.original_quote || "").trim();
+          const location = String(c.location || "").trim();
+          if (!quote) continue;
+          const target = sourceDocs[file] || allCorpus;
+          const ok = Boolean(target) && (
+            verifyQuoteInSource(quote, target) || (file in sourceDocs && verifyQuoteInSource(quote, allCorpus))
+          );
+          out.push({ file, location, original_quote: quote, verified_in_source: ok });
+        }
+        return out;
+      };
+
+      if (!cfg.apiKey) {
+        return jsonResponse({ detail: "API key is not configured for Ask the Auditor." }, 400);
+      }
+
+      const docNames = Object.keys(sourceDocs);
+      const perDocLimit = Math.max(3000, Math.floor(42000 / Math.max(docNames.length, 1)));
+      const sourceBlock = docNames.length
+        ? docNames.map((fn) => {
+            const numbered = String(sourceDocs[fn] || "").split(/\r?\n/).map((ln, idx) => `[${idx + 1}] ${ln}`).join("\n");
+            return `=== FILE: ${fn} ===\n${numbered.slice(0, perDocLimit)}`;
+          }).join("\n\n").slice(0, 45000)
+        : "(No raw source documents attached.)";
+
+      const askSystem = `You are CrossCheck's Lead Auditor answering a follow-up question about an audited project bundle.
+Rules:
+1. Answer clearly and concisely in the SAME language as the user's question (English, Chinese, Russian, or Kazakh).
+2. Rely ONLY on the provided audit context and numbered source documents.
+3. For every factual claim, include an entry in "citations" with exact "file", "location" ("line N"), and VERBATIM "original_quote" copied from the source file.
+Return JSON:
+{
+  "answer": "clear grounded answer",
+  "citations": [
+    { "file": "exact filename", "location": "line N", "original_quote": "VERBATIM quote in original language" }
+  ]
+}`;
+
+      const askPayload = {
+        audit_summary: auditData.audit_summary || {},
+        conflicts: (auditData.conflicts || []).map((c) => ({
+          id: c.id,
+          severity: c.severity,
+          category: c.category,
+          title: c.title,
+          explanation: c.explanation,
+          recommended_resolution: c.recommended_resolution,
+          resolved: c.resolved,
+          chosen_resolution: c.chosen_resolution,
+        })),
+        missing_and_ambiguous: auditData.missing_and_ambiguous || [],
+        unified_spec: auditData.unified_spec || {},
+        recent_conversation: history,
+        question,
+      };
+
+      const resp = await callLLMJson(
+        cfg,
+        askSystem,
+        `AUDIT CONTEXT:\n${JSON.stringify(askPayload, null, 2)}\n\nNUMBERED SOURCE DOCUMENTS:\n${sourceBlock}`,
+        0.1
+      );
+      const citations = verifyCitations(resp.data?.citations || []);
+      return jsonResponse({
+        answer: String(resp.data?.answer || "No grounded answer returned.").trim(),
+        citations,
+        verified_count: citations.filter((c) => c.verified_in_source).length,
+        total_citations: citations.length,
+        model: resp.model || cfg.model,
+      });
+    }
+
+    if (method === "POST" && path.startsWith("/api/share/")) {
+      const archiveName = decodeURIComponent(path.slice("/api/share/".length));
+      if (!archiveName || archiveName.includes("/") || archiveName.includes("..")) {
+        return jsonResponse({ detail: "Invalid archive name" }, 400);
+      }
+      const sessionId = getSessionId(request);
+      const store = getSessionStore(sessionId);
+      let payload = store.get(archiveName) || null;
+      try {
+        const rawBody = await request.text();
+        if (rawBody) {
+          const parsed = JSON.parse(rawBody);
+          if (parsed && typeof parsed === "object" && Object.keys(parsed).length) {
+            payload = parsed;
+          }
+        }
+      } catch (_) {}
+
+      if (!payload && env?.DB) {
+        const row = await env.DB.prepare(
+          "SELECT payload_json FROM audits WHERE id = ?1 AND session_id = ?2 LIMIT 1"
+        ).bind(archiveName, sessionId).first();
+        if (row?.payload_json) payload = JSON.parse(row.payload_json);
+      }
+
+      if (!payload) return jsonResponse({ detail: "Audit report not found" }, 404);
+      const shareId = /^[A-Za-z0-9_-]{6,32}$/.test(String(payload._share_id || ""))
+        ? String(payload._share_id)
+        : makeShareId();
+      payload._share_id = shareId;
+      store.set(archiveName, payload);
+      SHARED_ARCHIVES.set(shareId, payload);
+
+      if (env?.DB) {
+        try {
+          await saveAuditToD1(env, sessionId, archiveName, payload, true);
+        } catch (err) {
+          console.error("D1 share publish error:", err);
+        }
+      }
+
+      return jsonResponse({
+        share_id: shareId,
+        share_url: `${url.origin}/?report=${encodeURIComponent(shareId)}`,
+        public: true,
+      });
+    }
+
+    if (method === "GET" && path.startsWith("/api/shared/")) {
+      const shareId = decodeURIComponent(path.slice("/api/shared/".length));
+      if (!/^[A-Za-z0-9_-]{6,32}$/.test(shareId)) {
+        return jsonResponse({ detail: "Invalid share ID" }, 400);
+      }
+      if (env?.DB) {
+        try {
+          const row = await env.DB.prepare(
+            "SELECT payload_json FROM audits WHERE share_id = ?1 AND is_public = 1 LIMIT 1"
+          ).bind(shareId).first();
+          if (row?.payload_json) {
+            const parsed = JSON.parse(row.payload_json);
+            parsed._read_only_shared = true;
+            return jsonResponse(parsed);
+          }
+        } catch (err) {
+          console.error("D1 GET shared error:", err);
+        }
+      }
+      if (SHARED_ARCHIVES.has(shareId)) {
+        return jsonResponse({ ...SHARED_ARCHIVES.get(shareId), _read_only_shared: true });
+      }
+      return jsonResponse({ detail: "Shared report not found" }, 404);
+    }
+
+    if (method === "POST" && path === "/api/feedback") {
+      const data = await request.json();
+      const rating = parseInt(data?.rating, 10);
+      if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+        return jsonResponse({ detail: "Rating must be an integer between 1 and 5." }, 400);
+      }
+      const role = String(data?.role || "other").trim().slice(0, 40) || "other";
+      const comment = String(data?.comment || "").trim().slice(0, 1000);
+      const auditId = String(data?.audit_id || "").trim().slice(0, 80);
+      const sessionId = getSessionId(request);
+      const now = new Date().toISOString();
+
+      if (env?.DB) {
+        await env.DB.prepare(
+          "INSERT INTO feedback (audit_id, session_id, rating, role, comment, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+        ).bind(auditId, sessionId, rating, role, comment, now).run();
+      }
+      return jsonResponse({ ok: true, rating });
+    }
+
+    if (method === "GET" && path === "/api/stats/pilot") {
+      if (env?.DB) {
+        try {
+          const auditsRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM audits").first();
+          const fbAgg = await env.DB.prepare("SELECT COUNT(*) AS cnt, AVG(rating) AS avg_rating FROM feedback").first();
+          const recentRows = await env.DB.prepare(
+            "SELECT rating, role, comment, created_at FROM feedback WHERE LENGTH(TRIM(comment)) > 0 ORDER BY id DESC LIMIT 5"
+          ).all();
+          const totalFb = Number(fbAgg?.cnt || 0);
+          return jsonResponse({
+            total_audits: Number(auditsRow?.cnt || 0),
+            total_feedback: totalFb,
+            avg_rating: totalFb && fbAgg?.avg_rating ? Math.round(Number(fbAgg.avg_rating) * 100) / 100 : 0,
+            recent_feedback: recentRows.results || [],
+          });
+        } catch (err) {
+          console.error("D1 pilot stats error:", err);
+        }
+      }
+      return jsonResponse({
+        total_audits: 0,
+        total_feedback: 0,
+        avg_rating: 0,
+        recent_feedback: [],
+      });
     }
 
     if (method === "POST" && (path === "/export/pdf" || path === "/export/docx")) {

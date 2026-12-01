@@ -159,3 +159,188 @@ class TestCsvZipAndAmendment:
             "X-Pre-Extracted",
         ):
             assert fn_name in html, f"Missing Milestone A hook: {fn_name}"
+
+
+class TestMilestoneBFeatures:
+    def test_playbooks_and_custom_rules_injected_into_agent2(self):
+        import json as _json
+        from types import SimpleNamespace
+        from app.services.audit_pipeline import CrossCheckPipeline
+
+        captured_prompts = []
+
+        class MockLLM:
+            def __init__(self):
+                self.config = SimpleNamespace(provider="gemini", model="mock-gemini", is_configured=True)
+
+            def complete_json(self, system_prompt="", user_prompt="", schema_name="", **kwargs):
+                if schema_name == "agent1_file_extraction":
+                    return SimpleNamespace(
+                        data={
+                            "project_name_hint": "Policy Test",
+                            "document_summary": "Contract mentions 30 day warranty.",
+                            "claims": [
+                                {
+                                    "category": "legal_sla",
+                                    "original_quote": "Warranty shall be 30 calendar days.",
+                                    "english_summary": "Warranty is 30 days.",
+                                    "location": "line 1",
+                                }
+                            ],
+                        },
+                        tokens=50,
+                        model="mock-gemini",
+                    )
+                if schema_name == "agent2_audit_findings":
+                    captured_prompts.append(user_prompt)
+                    return SimpleNamespace(
+                        data={
+                            "conflicts": [
+                                {
+                                    "id": "C-01",
+                                    "category": "legal_sla",
+                                    "severity": "high",
+                                    "conflict_type": "policy_violation",
+                                    "title": "Warranty shorter than policy minimum",
+                                    "explanation": "Contract gives 30 days vs 60 day policy.",
+                                    "evidence": [
+                                        {
+                                            "file": "contract.txt",
+                                            "location": "line 1",
+                                            "original_quote": "Warranty shall be 30 calendar days.",
+                                            "english_summary": "30-day warranty",
+                                        }
+                                    ],
+                                    "impact": "Policy breach",
+                                    "recommended_resolution": "Increase warranty to 60 days.",
+                                }
+                            ],
+                            "missing_and_ambiguous": [],
+                        },
+                        tokens=80,
+                        model="mock-gemini",
+                    )
+                return SimpleNamespace(
+                    data={
+                        "executive_verdict": "1 policy violation found.",
+                        "unified_spec": {"project_name": "Policy Test"},
+                        "clarification_draft": {"subject": "Warranty Policy"},
+                    },
+                    tokens=60,
+                    model="mock-gemini",
+                )
+
+        pipeline = CrossCheckPipeline(llm_client=MockLLM())
+        res = pipeline.run_audit(
+            [{"filename": "contract.txt", "content": "Warranty shall be 30 calendar days."}],
+            playbook="software_sow",
+            custom_rules="- Warranty must be >= 60 days\n- Deployment must be On-Premise",
+        )
+        assert captured_prompts, "Agent 2 prompt should have been recorded"
+        assert "software_sow" in captured_prompts[0]
+        assert "Warranty must be >= 60 days" in captured_prompts[0]
+        assert res.conflicts[0].conflict_type == "policy_violation"
+        assert res.conflicts[0].evidence[0].verified_in_source is True
+        assert res.metadata.playbook == "software_sow"
+        assert res.metadata.custom_rules_count == 2
+
+    def test_ask_auditor_endpoint_grounds_citations(self, monkeypatch):
+        from types import SimpleNamespace
+        import app.api.routes as routes
+
+        class MockAskLLM:
+            def __init__(self):
+                self.config = SimpleNamespace(provider="gemini", model="mock-gemini", is_configured=True)
+
+            def complete_json(self, **kwargs):
+                return SimpleNamespace(
+                    data={
+                        "answer": "The contract caps liability at $50,000.",
+                        "citations": [
+                            {
+                                "file": "contract.txt",
+                                "location": "line 2",
+                                "original_quote": "Total liability cap is $50,000 USD.",
+                            },
+                            {
+                                "file": "contract.txt",
+                                "location": "line 99",
+                                "original_quote": "Fabricated quote not in document at all.",
+                            },
+                        ],
+                    },
+                    tokens=40,
+                    model="mock-gemini",
+                )
+
+        monkeypatch.setattr(routes, "_build_client_for_request", lambda req: MockAskLLM())
+        client = TestClient(app)
+        resp = client.post(
+            "/api/ask",
+            json={
+                "question": "What is the liability cap?",
+                "audit_data": {
+                    "audit_summary": {"project_name": "Demo"},
+                    "conflicts": [],
+                    "_source_documents": {
+                        "contract.txt": "Section 1: Scope\nTotal liability cap is $50,000 USD."
+                    },
+                },
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["verified_count"] == 1
+        assert body["total_citations"] == 2
+        assert body["citations"][0]["verified_in_source"] is True
+        assert body["citations"][1]["verified_in_source"] is False
+
+    def test_share_report_and_pilot_feedback_endpoints(self, monkeypatch, tmp_path):
+        import app.api.routes as routes
+
+        monkeypatch.setattr(routes, "SAMPLES_DIR", str(tmp_path))
+        monkeypatch.setattr(routes, "SHARED_DIR", str(tmp_path / "_shared"))
+        monkeypatch.setattr(routes, "FEEDBACK_FILE", str(tmp_path / "_pilot_feedback.json"))
+
+        client = TestClient(app)
+        sample_payload = {
+            "audit_summary": {"project_name": "ShareTest", "risk_score": 22, "risk_level": "medium"},
+            "conflicts": [],
+            "missing_and_ambiguous": [],
+        }
+        sh = client.post("/api/share/audit_demo.json", json=sample_payload)
+        assert sh.status_code == 200
+        sh_data = sh.json()
+        assert sh_data["public"] is True
+        assert "?report=" in sh_data["share_url"]
+
+        fetched = client.get(f"/api/shared/{sh_data['share_id']}")
+        assert fetched.status_code == 200
+        assert fetched.json()["_read_only_shared"] is True
+        assert fetched.json()["audit_summary"]["project_name"] == "ShareTest"
+
+        fb1 = client.post("/api/feedback", json={"audit_id": "audit_demo.json", "rating": 5, "role": "founder", "comment": "Caught an FX mismatch!"})
+        fb2 = client.post("/api/feedback", json={"audit_id": "audit_demo.json", "rating": 4, "role": "pm", "comment": ""})
+        assert fb1.status_code == 200 and fb2.status_code == 200
+
+        stats = client.get("/api/stats/pilot")
+        assert stats.status_code == 200
+        st = stats.json()
+        assert st["total_feedback"] == 2
+        assert st["avg_rating"] == 4.5
+        assert len(st["recent_feedback"]) == 1
+        assert st["recent_feedback"][0]["role"] == "founder"
+
+    def test_milestone_b_ui_hooks(self):
+        with open("app/frontend/index.html", encoding="utf-8") as f:
+            html = f.read()
+        for hook in (
+            "playbook-select",
+            "custom-rules-input",
+            "askAuditorQuestion",
+            "shareCurrentReport",
+            "loadSharedReport",
+            "submitPilotFeedback",
+            "loadPilotStats",
+        ):
+            assert hook in html, f"Missing Milestone B hook: {hook}"
