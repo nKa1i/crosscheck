@@ -7,6 +7,9 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230369A1'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='28'%3ECC%3C/text%3E%3C/svg%3E">
 
 <script src="https://unpkg.com/@tailwindcss/browser@4"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -358,6 +361,9 @@
             <button onclick="exportReport('pdf')" class="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition cursor-pointer">
               Export PDF
             </button>
+            <button onclick="exportConflictsCsv()" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition cursor-pointer">
+              Export CSV
+            </button>
             <button onclick="exportReport('docx')" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer">
               Export DOCX
             </button>
@@ -614,6 +620,31 @@
       <button type="submit" class="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer">Apply Settings</button>
     </div>
   </form>
+</div>
+
+<!-- ── SLIDE-OVER DRAWER: SOURCE DOCUMENT INSPECTOR ── -->
+<div id="source-drawer" class="drawer-backdrop" onclick="if(event.target===this) closeSourceViewer()">
+  <div class="drawer-panel" style="width: 680px;">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-white shrink-0">
+      <div class="min-w-0">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Zero-Hallucination Source Inspector</span>
+        <h3 id="sd-filename" class="text-base font-extrabold text-slate-900 mt-0.5 truncate">Source Document</h3>
+      </div>
+      <button type="button" onclick="closeSourceViewer()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none cursor-pointer">&times;</button>
+    </div>
+
+    <!-- File switcher ribbon -->
+    <div id="sd-file-tabs" class="px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-1.5 shrink-0"></div>
+
+    <!-- Cited quote banner -->
+    <div id="sd-quote-banner" class="hidden px-6 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 shrink-0">
+      <span class="font-bold uppercase tracking-wider text-[10px] text-amber-700 block mb-0.5">Cited Verbatim Quote</span>
+      <span id="sd-quote-text" class="font-medium"></span>
+    </div>
+
+    <!-- Line-numbered document body -->
+    <div id="sd-lines" class="flex-1 overflow-y-auto p-4 mono text-xs leading-relaxed bg-white divide-y divide-slate-100"></div>
+  </div>
 </div>
 
 <!-- Toast notification -->
@@ -971,12 +1002,139 @@ async function consumeAuditStream(response) {
   }
 }
 
+// ── CLIENT-SIDE PDF / DOCX / ZIP EXTRACTION + OCR FALLBACK (EDGE MODE) ────────
+const EDGE_TEXT_EXTS = new Set([
+  '.txt', '.md', '.csv', '.json', '.yaml', '.yml', '.toml', '.html', '.css',
+  '.py', '.js', '.ts', '.jsx', '.tsx', '.java', '.go', '.rs', '.cpp', '.c', '.h',
+]);
+
+function fileExt(name) {
+  const idx = String(name || '').lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx).toLowerCase() : '';
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function extractPdfTextInBrowser(file) {
+  const buf = await file.arrayBuffer();
+  if (window.pdfjsLib) {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+    const pages = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const tc = await page.getTextContent();
+      const lines = [];
+      let lastY = null;
+      let cur = [];
+      for (const item of tc.items) {
+        const y = item.transform?.[5];
+        if (lastY !== null && Math.abs(y - lastY) > 4 && cur.length) {
+          lines.push(cur.join(' ').trim());
+          cur = [];
+        }
+        cur.push(item.str);
+        lastY = y;
+      }
+      if (cur.length) lines.push(cur.join(' ').trim());
+      const pageTxt = lines.filter(Boolean).join('\n');
+      if (pageTxt) pages.push(`--- page ${p} ---\n${pageTxt}`);
+    }
+    const joined = pages.join('\n\n').trim();
+    if (joined.length >= 25) return joined;
+  }
+
+  // Fallback for scanned image-only PDFs (<= 6 MB) -> Gemini multimodal /api/ocr
+  if (buf.byteLength <= 6 * 1024 * 1024) {
+    document.getElementById('progress-headline').textContent = `Running Gemini OCR on scanned PDF: ${file.name}…`;
+    const resp = await fetch('/api/ocr', {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        filename: file.name,
+        mime_type: 'application/pdf',
+        data_base64: arrayBufferToBase64(buf),
+      }),
+    });
+    if (!resp.ok) {
+      let msg = `OCR HTTP ${resp.status}`;
+      try { const e = await resp.json(); msg = e.detail || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const ocr = await resp.json();
+    if (ocr.text) return ocr.text;
+  }
+  throw new Error(`Could not extract readable text from PDF '${file.name}'.`);
+}
+
+async function extractDocxTextInBrowser(file) {
+  if (!window.mammoth) {
+    throw new Error('DOCX browser parser (mammoth.js) failed to load.');
+  }
+  const buf = await file.arrayBuffer();
+  const res = await window.mammoth.extractRawText({ arrayBuffer: buf });
+  return (res.value || '').trim();
+}
+
+async function prepareEdgeUploadFiles(items) {
+  const expanded = [];
+  for (const item of items) {
+    const ext = fileExt(item.file.name);
+    if (ext === '.zip') {
+      if (!window.JSZip) throw new Error('ZIP browser extractor (JSZip) failed to load.');
+      document.getElementById('progress-headline').textContent = `Unpacking ZIP archive: ${item.file.name}…`;
+      const zip = await window.JSZip.loadAsync(await item.file.arrayBuffer());
+      for (const [entryPath, entry] of Object.entries(zip.files)) {
+        if (entry.dir || entryPath.includes('__MACOSX')) continue;
+        const baseName = entryPath.split('/').pop();
+        if (!baseName || baseName.startsWith('.')) continue;
+        const innerExt = fileExt(baseName);
+        if (innerExt !== '.pdf' && innerExt !== '.docx' && !EDGE_TEXT_EXTS.has(innerExt)) continue;
+        const blob = await entry.async('blob');
+        expanded.push({ file: new File([blob], baseName), rank: inferDefaultRank(baseName) });
+        if (expanded.length >= 10) break;
+      }
+    } else {
+      expanded.push(item);
+    }
+    if (expanded.length >= 10) break;
+  }
+
+  const out = [];
+  for (const item of expanded) {
+    const fname = item.file.name;
+    const ext = fileExt(fname);
+    if (ext === '.pdf') {
+      document.getElementById('progress-headline').textContent = `Extracting PDF in browser: ${fname}…`;
+      const txt = await extractPdfTextInBrowser(item.file);
+      out.push({ file: new File([txt], fname, { type: 'text/plain;charset=utf-8' }), rank: item.rank });
+    } else if (ext === '.docx') {
+      document.getElementById('progress-headline').textContent = `Extracting DOCX in browser: ${fname}…`;
+      const txt = await extractDocxTextInBrowser(item.file);
+      out.push({ file: new File([txt], fname, { type: 'text/plain;charset=utf-8' }), rank: item.rank });
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 async function startUploadedAudit() {
   if (!selectedFiles.length) return;
   resetProgressUI();
   try {
-    // Route single .zip bundle cleanly to /api/audit/zip
-    if (selectedFiles.length === 1 && selectedFiles[0].file.name.toLowerCase().endsWith('.zip')) {
+    const isEdge = serverConfig?.runtime === 'edge';
+    // Route single .zip bundle cleanly to /api/audit/zip on Python backend, or unpack in browser on Edge
+    if (!isEdge && selectedFiles.length === 1 && selectedFiles[0].file.name.toLowerCase().endsWith('.zip')) {
       const fd = new FormData();
       fd.append('archive', selectedFiles[0].file);
       const resp = await fetch('/api/audit/zip', {
@@ -988,16 +1146,20 @@ async function startUploadedAudit() {
       return;
     }
 
+    const prepared = isEdge ? await prepareEdgeUploadFiles(selectedFiles) : selectedFiles;
+    if (!prepared.length) throw new Error('No supported documents found to audit.');
+
     const fd = new FormData();
     const precedence = {};
-    for (const item of selectedFiles) {
+    for (const item of prepared) {
       fd.append('files', item.file);
       precedence[item.file.name] = item.rank;
     }
     fd.append('precedence', JSON.stringify(precedence));
+    const extraHeaders = isEdge ? { 'X-Pre-Extracted': 'true' } : {};
     const resp = await fetch('/api/audit', {
       method: 'POST',
-      headers: buildRequestHeaders(),
+      headers: buildRequestHeaders(extraHeaders),
       body: fd,
     });
     await consumeAuditStream(resp);
@@ -1099,14 +1261,19 @@ function renderAuditReport(data) {
   const docs = [...(summary.documents_analyzed || [])].sort(
     (a, b) => (a.precedence_rank ?? 9) - (b.precedence_rank ?? 9) || String(a.filename).localeCompare(String(b.filename))
   );
-  document.getElementById('rep-docs-ribbon').innerHTML = docs.map(d => `
-    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-      <span class="mono text-[10px] font-bold text-sky-800 bg-sky-100 px-1.5 rounded">#${d.precedence_rank}</span>
-      <span class="font-semibold text-slate-800">${escHtml(d.filename)}</span>
-      <span class="mono text-[10px] uppercase text-slate-500">${escHtml(d.detected_language)}</span>
-      <span class="text-[10px] text-slate-400">${escHtml(d.doc_type)}</span>
-    </span>
-  `).join('');
+  const srcMap = data._source_documents || {};
+  document.getElementById('rep-docs-ribbon').innerHTML = docs.map((d, dIdx) => {
+    const canInspect = Boolean(srcMap[d.filename]);
+    return `
+      <button type="button" ${canInspect ? `onclick="openDocFromRibbon(${dIdx})"` : 'disabled'}
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs ${canInspect ? 'hover:border-sky-400 hover:bg-sky-50/60 cursor-pointer' : ''}">
+        <span class="mono text-[10px] font-bold text-sky-800 bg-sky-100 px-1.5 rounded">#${d.precedence_rank}</span>
+        <span class="font-semibold text-slate-800">${escHtml(d.filename)}</span>
+        <span class="mono text-[10px] uppercase text-slate-500">${escHtml(d.detected_language)}</span>
+        <span class="text-[10px] text-slate-400">${escHtml(d.doc_type)}</span>
+      </button>
+    `;
+  }).join('');
 
   renderConflictsList();
   renderAmbiguitiesList();
@@ -1155,10 +1322,14 @@ function renderConflictsList() {
           : 'bg-slate-100 text-slate-700 border-slate-200';
     const borderLeft = c.resolved ? 'border-l-emerald-500' : (c.severity === 'high' ? 'border-l-red-500' : 'border-l-amber-500');
 
-    const evHtml = (c.evidence || []).map(ev => {
+    const evHtml = (c.evidence || []).map((ev, evIdx) => {
       const vBadge = ev.verified_in_source
         ? `<span class="mono text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">✓ Verified</span>`
         : `<span class="mono text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">⚠ Check Source</span>`;
+      const hasSource = Boolean(currentAuditData?._source_documents?.[ev.file]);
+      const inspectBtn = hasSource
+        ? `<button type="button" onclick="inspectConflictEvidence(${idx}, ${evIdx})" class="text-[10.5px] font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer shrink-0">View in Source &#8599;</button>`
+        : '';
       const normHtml = ev.normalized_value
         ? `<div class="mt-1.5"><span class="mono text-[10.5px] font-semibold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">Normalized: ${escHtml(ev.normalized_value)}</span></div>`
         : '';
@@ -1166,7 +1337,10 @@ function renderConflictsList() {
         <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
           <div class="flex items-center justify-between gap-2 mb-1.5">
             <span class="mono text-[11px] font-bold text-slate-700 truncate">${escHtml(ev.file)}${ev.location ? ' · ' + escHtml(ev.location) : ''}</span>
-            ${vBadge}
+            <div class="flex items-center gap-2 shrink-0">
+              ${inspectBtn}
+              ${vBadge}
+            </div>
           </div>
           <blockquote class="text-xs text-slate-900 font-medium bg-white border-l-2 border-sky-500 pl-2.5 py-1.5 rounded-r">
             “${escHtml(ev.original_quote)}”
@@ -1221,19 +1395,25 @@ function renderAmbiguitiesList() {
     container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">No missing or ambiguous clauses flagged.</div>`;
     return;
   }
-  container.innerHTML = ambs.map(a => `
-    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-      <div class="flex items-center gap-2 mb-1.5">
-        <span class="mono text-xs font-extrabold text-slate-800">${escHtml(a.id)}</span>
-        <span class="mono text-[10px] uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">${escHtml(a.severity)}</span>
-        <span class="mono text-[10px] uppercase text-slate-400">${escHtml(a.category)}</span>
+  container.innerHTML = ambs.map((a, aIdx) => {
+    const canInspect = Boolean(a.source_file && currentAuditData?._source_documents?.[a.source_file]);
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2">
+            <span class="mono text-xs font-extrabold text-slate-800">${escHtml(a.id)}</span>
+            <span class="mono text-[10px] uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">${escHtml(a.severity)}</span>
+            <span class="mono text-[10px] uppercase text-slate-400">${escHtml(a.category)}</span>
+          </div>
+          ${canInspect ? `<button type="button" onclick="inspectAmbiguitySource(${aIdx})" class="text-[11px] font-bold text-sky-700 hover:underline cursor-pointer">View in Source &#8599;</button>` : ''}
+        </div>
+        <h4 class="text-sm font-bold text-slate-900">${escHtml(a.title)}</h4>
+        <p class="text-xs sm:text-sm text-slate-600 mt-1">${escHtml(a.description)}</p>
+        ${a.original_quote ? `<blockquote class="mt-2 text-xs bg-slate-50 border-l-2 border-amber-400 pl-2.5 py-1 text-slate-700">“${escHtml(a.original_quote)}” <span class="mono text-[10px] text-slate-400">(${escHtml(a.source_file)})</span></blockquote>` : ''}
+        ${a.suggested_clause ? `<div class="mt-2.5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900"><strong>Suggested Clause:</strong> ${escHtml(a.suggested_clause)}</div>` : ''}
       </div>
-      <h4 class="text-sm font-bold text-slate-900">${escHtml(a.title)}</h4>
-      <p class="text-xs sm:text-sm text-slate-600 mt-1">${escHtml(a.description)}</p>
-      ${a.original_quote ? `<blockquote class="mt-2 text-xs bg-slate-50 border-l-2 border-amber-400 pl-2.5 py-1 text-slate-700">“${escHtml(a.original_quote)}” <span class="mono text-[10px] text-slate-400">(${escHtml(a.source_file)})</span></blockquote>` : ''}
-      ${a.suggested_clause ? `<div class="mt-2.5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900"><strong>Suggested Clause:</strong> ${escHtml(a.suggested_clause)}</div>` : ''}
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function setEmailLang(lang) {
@@ -1461,9 +1641,219 @@ async function confirmResolveConflict() {
   showToast('Conflict resolved & persisted');
 }
 
-// ── EXPORTS & JSON COPY ──────────────────────────────────────────────────────
+// ── SOURCE DOCUMENT INSPECTOR DRAWER ──────────────────────────────────────────
+function normSourceText(s) {
+  return String(s || '')
+    .replace(/，/g, ',').replace(/。/g, '.').replace(/：/g, ':').replace(/；/g, ';')
+    .replace(/（/g, '(').replace(/）/g, ')').replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/[—–－]/g, '-').replace(/￥/g, '¥')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function openDocFromRibbon(dIdx) {
+  const docs = [...(currentAuditData?.audit_summary?.documents_analyzed || [])].sort(
+    (a, b) => (a.precedence_rank ?? 9) - (b.precedence_rank ?? 9) || String(a.filename).localeCompare(String(b.filename))
+  );
+  const d = docs[dIdx];
+  if (d) openSourceViewer(d.filename, '', '');
+}
+
+function inspectConflictEvidence(cIdx, evIdx) {
+  const ev = currentAuditData?.conflicts?.[cIdx]?.evidence?.[evIdx];
+  if (ev) openSourceViewer(ev.file, ev.location || '', ev.original_quote || '');
+}
+
+function inspectAmbiguitySource(aIdx) {
+  const a = currentAuditData?.missing_and_ambiguous?.[aIdx];
+  if (a) openSourceViewer(a.source_file, a.location || '', a.original_quote || '');
+}
+
+function openSourceViewer(filename, location = '', quote = '') {
+  const srcMap = currentAuditData?._source_documents || {};
+  const names = Object.keys(srcMap);
+  if (!names.length || !srcMap[filename]) {
+    showToast('Source text unavailable for this archived report');
+    return;
+  }
+
+  document.getElementById('sd-filename').textContent = filename;
+  const tabsEl = document.getElementById('sd-file-tabs');
+  tabsEl.innerHTML = '';
+  for (const fn of names) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = fn;
+    btn.className = fn === filename
+      ? 'mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-sky-700 text-white cursor-pointer'
+      : 'mono text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:border-sky-400 cursor-pointer';
+    btn.addEventListener('click', () => openSourceViewer(fn, '', ''));
+    tabsEl.appendChild(btn);
+  }
+
+  const banner = document.getElementById('sd-quote-banner');
+  if (quote && quote.trim()) {
+    document.getElementById('sd-quote-text').textContent = `“${quote}”${location ? ` (${location})` : ''}`;
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+
+  const lines = String(srcMap[filename]).split(/\r?\n/);
+  const normQuote = normSourceText(quote);
+  const qSnippet = normQuote.length >= 6 ? normQuote.slice(0, Math.min(normQuote.length, 48)) : normQuote;
+  const lineNumMatch = String(location || '').match(/line\s*(\d+)/i);
+  const targetLineHint = lineNumMatch ? parseInt(lineNumMatch[1], 10) : null;
+
+  const matchedLines = new Set();
+  if (qSnippet) {
+    lines.forEach((ln, idx) => {
+      const nl = normSourceText(ln);
+      if (nl && (nl.includes(qSnippet) || (normQuote.length >= 8 && qSnippet.includes(nl) && nl.length >= 6))) {
+        matchedLines.add(idx + 1);
+      }
+    });
+  }
+  if (!matchedLines.size && targetLineHint && targetLineHint >= 1 && targetLineHint <= lines.length) {
+    matchedLines.add(targetLineHint);
+  }
+
+  const container = document.getElementById('sd-lines');
+  container.innerHTML = lines.map((ln, idx) => {
+    const lnNo = idx + 1;
+    const hit = matchedLines.has(lnNo);
+    return `
+      <div id="sd-ln-${lnNo}" class="flex gap-3 px-2.5 py-1 rounded ${hit ? 'bg-amber-100 border-l-4 border-amber-500 font-semibold text-slate-950' : 'text-slate-700 hover:bg-slate-50'}">
+        <span class="w-9 text-right select-none shrink-0 ${hit ? 'text-amber-800 font-bold' : 'text-slate-400'}">${lnNo}</span>
+        <span class="whitespace-pre-wrap break-words flex-1">${escHtml(ln) || ' '}</span>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('source-drawer').classList.add('open');
+
+  const firstHit = [...matchedLines][0] || targetLineHint;
+  if (firstHit) {
+    setTimeout(() => {
+      document.getElementById(`sd-ln-${firstHit}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
+}
+
+function closeSourceViewer() {
+  document.getElementById('source-drawer').classList.remove('open');
+}
+
+// ── EXPORTS (PRINT-TO-PDF ON EDGE, CSV CONFLICT REGISTER, DOCX, JSON) ────────
+function csvCell(v) {
+  const s = String(v ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""');
+  return `"${s}"`;
+}
+
+function exportConflictsCsv() {
+  if (!currentAuditData) return;
+  const headers = [
+    'ID', 'Severity', 'Status', 'Category', 'Conflict Type',
+    'Title', 'Explanation', 'Evidence Quotes', 'Impact', 'Resolution',
+  ];
+  const rows = [headers.map(csvCell).join(',')];
+  for (const c of (currentAuditData.conflicts || [])) {
+    const evText = (c.evidence || []).map(ev =>
+      `${ev.file}${ev.location ? ' (' + ev.location + ')' : ''} [${ev.verified_in_source ? 'Verified' : 'Unverified'}]: "${ev.original_quote}"`
+    ).join(' | ');
+    rows.push([
+      c.id,
+      String(c.severity || '').toUpperCase(),
+      c.resolved ? 'RESOLVED' : 'OPEN',
+      c.category,
+      c.conflict_type,
+      c.title,
+      c.explanation,
+      evText,
+      c.impact || '',
+      c.chosen_resolution || c.recommended_resolution || '',
+    ].map(csvCell).join(','));
+  }
+  const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'crosscheck_conflicts.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('Downloaded Excel-ready crosscheck_conflicts.csv');
+}
+
+function printExecutivePdfReport() {
+  const d = currentAuditData;
+  if (!d) return;
+  const s = d.audit_summary || {};
+  const m = d.metadata || {};
+  const draft = d.clarification_draft || {};
+  const docs = s.documents_analyzed || [];
+  const conflicts = d.conflicts || [];
+  const ambs = d.missing_and_ambiguous || [];
+
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+    <title>CrossCheck Audit — ${escHtml(s.project_name || 'Report')}</title>
+    <style>
+      body { font-family: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: #0F172A; margin: 28px; line-height: 1.5; }
+      h1 { color: #0369A1; margin: 0 0 4px; font-size: 22px; }
+      h2 { color: #0369A1; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; margin-top: 22px; }
+      .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0; }
+      .kpi { border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px; background: #F8FAFC; }
+      .kpi small { font-size: 10px; color: #64748B; text-transform: uppercase; display: block; }
+      .kpi strong { font-size: 16px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+      th, td { border: 1px solid #E2E8F0; padding: 6px 8px; text-align: left; }
+      th { background: #F1F5F9; }
+      .card { border: 1px solid #E2E8F0; border-left: 4px solid #F59E0B; border-radius: 8px; padding: 12px; margin-bottom: 10px; page-break-inside: avoid; }
+      .card.high { border-left-color: #DC2626; }
+      .card.resolved { border-left-color: #16A34A; }
+      .quote { background: #F8FAFC; border-left: 2px solid #0284C7; padding: 6px 10px; margin: 6px 0; font-size: 12px; }
+      pre { white-space: pre-wrap; font-family: inherit; background: #F8FAFC; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px; font-size: 12px; }
+      @media print { body { margin: 14mm; } }
+    </style></head><body>
+    <h1>CrossCheck — Spec &amp; Contract Conflict Audit</h1>
+    <div style="color:#475569;font-size:13px;margin-bottom:8px;"><strong>${escHtml(s.project_name || '')}</strong> · Generated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC</div>
+    <div class="kpis">
+      <div class="kpi"><small>Risk Score</small><strong>${s.risk_score ?? 0}/100 (${escHtml(String(s.risk_level || 'low').toUpperCase())})</strong></div>
+      <div class="kpi"><small>Conflicts</small><strong>${conflicts.length}</strong></div>
+      <div class="kpi"><small>Ambiguities</small><strong>${ambs.length}</strong></div>
+      <div class="kpi"><small>Verified Quotes</small><strong>${Math.round((m.verified_quotes_ratio ?? 1) * 100)}% (${m.verified_quotes_count ?? 0}/${m.total_quotes_count ?? 0})</strong></div>
+    </div>
+    <p style="font-size:13px;">${escHtml(s.executive_verdict || '')}</p>
+    <h2>Documents Analyzed (Authority Hierarchy)</h2>
+    <table><tr><th>Rank</th><th>Filename</th><th>Language</th><th>Type</th></tr>
+      ${docs.map(doc => `<tr><td>#${doc.precedence_rank}</td><td>${escHtml(doc.filename)}</td><td>${escHtml(String(doc.detected_language).toUpperCase())}</td><td>${escHtml(doc.doc_type)}</td></tr>`).join('')}
+    </table>
+    <h2>Conflicts Register (${conflicts.length})</h2>
+    ${conflicts.map(c => `
+      <div class="card ${c.resolved ? 'resolved' : (c.severity === 'high' ? 'high' : '')}">
+        <div style="font-weight:700;font-size:13px;">[${escHtml(c.id)}] ${escHtml(String(c.severity).toUpperCase())} · ${escHtml(c.title)} ${c.resolved ? '✓ RESOLVED' : ''}</div>
+        <p style="font-size:12px;margin:4px 0 8px;">${escHtml(c.explanation)}</p>
+        ${(c.evidence || []).map(ev => `<div class="quote"><strong>${escHtml(ev.file)}${ev.location ? ' (' + escHtml(ev.location) + ')' : ''} [${ev.verified_in_source ? '✓ Verified' : 'Check'}]:</strong> “${escHtml(ev.original_quote)}”</div>`).join('')}
+        <div style="font-size:12px;margin-top:6px;"><strong>${c.resolved ? 'Confirmed Decision:' : 'Recommendation:'}</strong> ${escHtml(c.chosen_resolution || c.recommended_resolution || '')}</div>
+      </div>
+    `).join('')}
+    ${ambs.length ? `<h2>Missing &amp; Ambiguous Clauses (${ambs.length})</h2>${ambs.map(a => `<div class="card"><strong>[${escHtml(a.id)}] ${escHtml(a.title)}</strong><p style="font-size:12px;">${escHtml(a.description)}</p></div>`).join('')}` : ''}
+    ${(draft.english_body || draft.chinese_body) ? `<h2>Bilingual Clarification Draft (EN / 中文)</h2>${draft.english_body ? `<pre>${escHtml(formatEmailBody(draft.english_body))}</pre>` : ''}${draft.chinese_body ? `<pre>${escHtml(formatEmailBody(draft.chinese_body))}</pre>` : ''}` : ''}
+    ${lastAddendumData ? `<h2>Contract Amendment Addendum (补充协议)</h2><pre>${escHtml(lastAddendumData.english_addendum)}</pre><pre>${escHtml(lastAddendumData.chinese_addendum)}</pre>` : ''}
+  </body></html>`;
+
+  const w = window.open('', '_blank');
+  if (!w) { showToast('Please allow popups to print Executive PDF'); return; }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  setTimeout(() => { w.focus(); w.print(); }, 250);
+}
+
 async function exportReport(fmt) {
   if (!currentAuditData) return;
+  if (fmt === 'pdf' && serverConfig?.runtime === 'edge') {
+    printExecutivePdfReport();
+    return;
+  }
   try {
     const resp = await fetch(`/export/${fmt}`, {
       method: 'POST',

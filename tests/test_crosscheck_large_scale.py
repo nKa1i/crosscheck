@@ -136,3 +136,26 @@ class TestCsvZipAndAmendment:
         assert len(bundles) == 5
         assert "04_large_enterprise_msa_stress" in bundles
         assert "05_kazakh_russian_gov_procurement" in bundles
+
+    def test_config_runtime_and_milestone_a_ui_hooks(self):
+        client = TestClient(app)
+        cfg = client.get("/api/config").json()
+        assert cfg["runtime"] == "python"
+
+        with open("app/api/routes.py", encoding="utf-8") as f:
+            routes_src = f.read()
+        assert "_source_documents" in routes_src
+        assert '"/api/ocr"' in routes_src
+
+        with open("app/frontend/index.html", encoding="utf-8") as f:
+            html = f.read()
+        for fn_name in (
+            "prepareEdgeUploadFiles",
+            "extractPdfTextInBrowser",
+            "extractDocxTextInBrowser",
+            "openSourceViewer",
+            "exportConflictsCsv",
+            "printExecutivePdfReport",
+            "X-Pre-Extracted",
+        ):
+            assert fn_name in html, f"Missing Milestone A hook: {fn_name}"

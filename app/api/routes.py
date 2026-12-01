@@ -94,7 +94,7 @@ def _build_client_for_request(request: Request) -> LLMClient:
 async def get_config():
     """Return active LLM provider & model configuration (never returns secrets)."""
     cfg = resolve_llm_config()
-    return JSONResponse(cfg.public_dict())
+    return JSONResponse({**cfg.public_dict(), "runtime": "python"})
 
 
 @router.get("/api/demo-bundles")
@@ -266,6 +266,10 @@ def _stream_audit_response(
             audit_obj = await future
             result = audit_obj.model_dump()
             result.setdefault("metadata", {})["project_name"] = extract_project_name(result)
+            result["_source_documents"] = {
+                f["filename"]: f["content"][:80_000]
+                for f in parsed_files
+            }
 
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             short_id = uuid.uuid4().hex[:6]
@@ -409,6 +413,54 @@ async def create_amendment_addendum(request: Request):
     use_llm = bool(data.get("use_llm", True))
     addendum = generate_amendment_addendum(data, llm_client=llm_client, use_llm=use_llm)
     return JSONResponse(sanitize_result(addendum))
+
+
+@router.post("/api/ocr")
+async def ocr_scanned_document(request: Request):
+    """Transcribe a scanned PDF or image document verbatim via Gemini multimodal Interactions API."""
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    mime_type = str(data.get("mime_type") or "application/pdf")
+    data_b64 = str(data.get("data_base64") or "").strip()
+    filename = str(data.get("filename") or "scanned_document")
+    if not data_b64:
+        raise HTTPException(status_code=400, detail="Missing data_base64 payload.")
+
+    llm_client = _build_client_for_request(request)
+    if llm_client.config.provider != "gemini":
+        raise HTTPException(status_code=400, detail="Scanned PDF/image OCR requires the Gemini provider.")
+    if not llm_client.config.api_key:
+        raise HTTPException(status_code=400, detail="Gemini API key is not configured.")
+
+    content_type = "document" if mime_type == "application/pdf" else "image"
+    prompt = (
+        f"Transcribe all text from '{filename}' verbatim in its original language (EN/ZH/RU/KZ). "
+        "Preserve page breaks, table rows, and numbers accurately. Output ONLY the transcribed text."
+    )
+    client = llm_client._get_gemini_client()
+    for model in llm_client._gemini_candidate_models(llm_client._resolve_model()):
+        try:
+            interaction = client.interactions.create(
+                model=model,
+                input=[
+                    {"type": content_type, "data": data_b64, "mime_type": mime_type},
+                    {"type": "text", "text": prompt},
+                ],
+                store=False,
+                timeout=60.0,
+            )
+            text = (getattr(interaction, "output_text", None) or "").strip()
+            if text:
+                return JSONResponse({"filename": filename, "text": text, "model": model})
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if any(tok in err_str for tok in ("503", "429", "service_unavailable", "high demand", "rate limit", "timeout")):
+                continue
+            raise HTTPException(status_code=500, detail=f"OCR failed: {exc}")
+    raise HTTPException(status_code=503, detail="All Gemini models were temporarily unavailable for OCR.")
 
 
 # ── Export Endpoints ─────────────────────────────────────────────────────────

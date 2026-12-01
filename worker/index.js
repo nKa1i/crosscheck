@@ -726,6 +726,9 @@ function streamAudit(request, env, parsedFiles) {
             agent_trace: agentTrace,
           },
           _archive_filename: archiveName,
+          _source_documents: Object.fromEntries(
+            parsedFiles.map((f) => [f.filename, String(f.content || "").slice(0, 80000)])
+          ),
         };
 
         getSessionStore(sessionId).set(archiveName, result);
@@ -818,6 +821,7 @@ export default {
     if (method === "GET" && path === "/api/config") {
       const cfg = resolveRequestConfig(request, env);
       return jsonResponse({
+        runtime: "edge",
         provider: cfg.provider,
         provider_label: cfg.label,
         model: cfg.model,
@@ -871,6 +875,7 @@ export default {
     if (method === "POST" && (path === "/api/audit" || path === "/generate_document")) {
       const formData = await request.formData();
       const uploaded = formData.getAll("files");
+      const isPreExtracted = request.headers.get("X-Pre-Extracted") === "true";
       let precedenceMap = {};
       try {
         const pRaw = formData.get("precedence");
@@ -881,9 +886,9 @@ export default {
       for (const item of uploaded) {
         if (!item || typeof item.text !== "function") continue;
         const fname = item.name || "untitled.txt";
-        if (/\.(pdf|docx)$/i.test(fname)) {
+        if (/\.(pdf|docx)$/i.test(fname) && !isPreExtracted) {
           return jsonResponse({
-            detail: "Binary PDF/DOCX parsing requires the Python Docker backend (or paste/upload .txt, .md, .csv, .json, or code files in Edge mode).",
+            detail: "Binary PDF/DOCX requires browser pre-extraction (X-Pre-Extracted: true) or the Python backend.",
           }, 400);
         }
         let content = await item.text();
@@ -899,6 +904,59 @@ export default {
       }
       if (!parsedFiles.length) return jsonResponse({ detail: "No readable text/code files uploaded." }, 400);
       return streamAudit(request, env, parsedFiles);
+    }
+
+    if (method === "POST" && path === "/api/ocr") {
+      const cfg = resolveRequestConfig(request, env);
+      if (cfg.provider !== "gemini") {
+        return jsonResponse({ detail: "Scanned PDF/image OCR requires the Gemini provider." }, 400);
+      }
+      if (!cfg.apiKey) {
+        return jsonResponse({ detail: "Gemini API key is not configured." }, 400);
+      }
+      const data = await request.json();
+      const mimeType = String(data.mime_type || "application/pdf");
+      const dataBase64 = String(data.data_base64 || "").trim();
+      const filename = String(data.filename || "scanned_document");
+      if (!dataBase64) return jsonResponse({ detail: "Missing data_base64 payload." }, 400);
+
+      const contentType = mimeType === "application/pdf" ? "document" : "image";
+      const prompt = `Transcribe all text from '${filename}' verbatim in its original language (EN/ZH/RU/KZ). Preserve page breaks, table rows, and numbers accurately. Output ONLY the transcribed text.`;
+      const candidates = [...new Set([cfg.model, ...GEMINI_FALLBACK_MODELS].filter(Boolean))];
+      let lastErr = null;
+      for (const model of candidates) {
+        try {
+          const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+            method: "POST",
+            headers: {
+              "x-goog-api-key": cfg.apiKey,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model,
+              input: [
+                { type: contentType, data: dataBase64, mime_type: mimeType },
+                { type: "text", text: prompt },
+              ],
+              store: false,
+            }),
+          });
+          if (resp.status === 429 || resp.status === 503) {
+            lastErr = `HTTP ${resp.status} on ${model}`;
+            continue;
+          }
+          if (!resp.ok) {
+            lastErr = `HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`;
+            continue;
+          }
+          const payload = await resp.json();
+          const text = extractInteractionText(payload).trim();
+          if (text) return jsonResponse({ filename, text, model });
+        } catch (err) {
+          lastErr = String(err);
+        }
+      }
+      return jsonResponse({ detail: `OCR failed across Gemini models: ${lastErr}` }, 503);
     }
 
     if (method === "POST" && path === "/api/amendment") {
