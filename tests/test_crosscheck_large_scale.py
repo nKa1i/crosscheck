@@ -344,3 +344,90 @@ class TestMilestoneBFeatures:
             "loadPilotStats",
         ):
             assert hook in html, f"Missing Milestone B hook: {hook}"
+
+    def test_share_report_prevents_cross_session_overwrite(self, monkeypatch, tmp_path):
+        import json as _json
+        import app.api.routes as routes
+
+        monkeypatch.setattr(routes, "SAMPLES_DIR", str(tmp_path))
+        monkeypatch.setattr(routes, "SHARED_DIR", str(tmp_path / "_shared"))
+        client = TestClient(app)
+
+        sid_a = "11111111-1111-4111-8111-111111111111"
+        sid_b = "22222222-2222-4222-8222-222222222222"
+        sess_a_dir = tmp_path / sid_a
+        sess_a_dir.mkdir(parents=True, exist_ok=True)
+        owner_payload = {
+            "_share_id": "deadbeef12",
+            "audit_summary": {"project_name": "OwnerOriginal"},
+            "conflicts": [],
+            "missing_and_ambiguous": [],
+        }
+        (sess_a_dir / "audit_owner.json").write_text(_json.dumps(owner_payload), encoding="utf-8")
+
+        res_a = client.post("/api/share/audit_owner.json", headers={"X-Session-Id": sid_a})
+        assert res_a.status_code == 200
+        assert res_a.json()["share_id"] == "deadbeef12"
+
+        # Session B attempting to POST with owner's _share_id must get a fresh share_id rather than overwriting Session A
+        attacker_payload = {
+            "_share_id": "deadbeef12",
+            "audit_summary": {"project_name": "AttackerHijacked"},
+            "conflicts": [],
+            "missing_and_ambiguous": [],
+        }
+        res_b = client.post(
+            "/api/share/audit_owner.json",
+            headers={"X-Session-Id": sid_b},
+            json=attacker_payload,
+        )
+        assert res_b.status_code == 200
+        assert res_b.json()["share_id"] != "deadbeef12"
+
+        fetched_owner = client.get("/api/shared/deadbeef12")
+        assert fetched_owner.status_code == 200
+        assert fetched_owner.json()["audit_summary"]["project_name"] == "OwnerOriginal"
+
+    def test_format_email_body_and_worker_hardening(self):
+        import subprocess
+
+        with open("worker/index.js", encoding="utf-8") as f:
+            worker_src = f.read()
+        for token in ("safeReadJson", "escHtml", "ownerRow.session_id", "uploaded.length > 10", 'replace("T", "_")'):
+            assert token in worker_src, f"Missing Worker hardening token: {token}"
+
+        node_chk = subprocess.run(["node", "--check", "worker/index.js"], capture_output=True, text=True)
+        assert node_chk.returncode == 0, node_chk.stderr
+
+        # Extract and directly test formatEmailBody() from app/frontend/index.html via Node
+        js_test = r"""
+const fs = require('fs');
+const html = fs.readFileSync('app/frontend/index.html', 'utf8');
+const m = html.match(/function formatEmailBody\(raw\)\s*\{[\s\S]*?\n\}/);
+if (!m) throw new Error('formatEmailBody not found');
+const formatEmailBody = new Function(m[0] + '; return formatEmailBody;')();
+const en = 'Please confirm:\n1. Budget: $50k. 2. Timeline: 4 months.\n3. Technical: Use PostgreSQL 16.\n4. Legal: Finalize IP.';
+const outEn = formatEmailBody(en);
+if (outEn.includes('PostgreSQL\n\n16.')) throw new Error('Version number split: ' + outEn);
+if (!outEn.includes('PostgreSQL 16.')) throw new Error('Lost PostgreSQL 16.: ' + outEn);
+if (!outEn.includes('\n\n2. Timeline:')) throw new Error('Failed to break item 2: ' + outEn);
+const zh = '请确认以下事项：1. 预算确认；2. 交付周期调整为四个月。';
+const outZh = formatEmailBody(zh);
+if (!outZh.includes('\n\n2. 交付周期')) throw new Error('Failed ZH break: ' + outZh);
+console.log('formatEmailBody OK');
+"""
+        res = subprocess.run(["node", "-e", js_test], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr or res.stdout
+
+    def test_frontend_qa_polish_hooks(self):
+        with open("app/frontend/index.html", encoding="utf-8") as f:
+            html = f.read()
+        for hook in (
+            "preserveInteractiveState",
+            "_read_only_shared",
+            "fb-confirmed-note",
+            "Deterministic verification",
+            "overflow-hidden",
+            "syncDrawerScrollLock",
+        ):
+            assert hook in html, f"Missing QA polish hook: {hook}"

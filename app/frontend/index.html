@@ -261,7 +261,7 @@
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <div class="mono text-[10px] font-bold text-emerald-700 mb-0.5">AGENT 4</div>
             <div class="font-bold text-slate-800">Grounding Gate</div>
-            <p class="text-[11px] text-slate-500 mt-0.5">Pure-Python verification of every source quote.</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Deterministic verification of every source quote.</p>
           </div>
         </div>
       </div>
@@ -425,7 +425,6 @@
               <span id="rep-model-badge" class="mono text-[11px] text-slate-500 px-2 py-0.5 rounded-full bg-slate-100">gemini</span>
             </div>
             <h1 id="rep-project-name" class="text-2xl font-extrabold text-slate-900 tracking-tight">Project Audit</h1>
-            <p id="rep-verdict" class="mt-2 text-sm text-slate-600 leading-relaxed max-w-3xl"></p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -446,6 +445,7 @@
             </button>
           </div>
         </div>
+        <p id="rep-verdict" class="mt-3 text-sm text-slate-600 leading-relaxed max-w-4xl"></p>
 
         <!-- Copyable Share URL Bar -->
         <div id="share-link-bar" class="hidden mt-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -520,7 +520,7 @@
             <button onclick="setConflictFilter('high')" data-filter="high" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600">High Severity</button>
             <button onclick="setConflictFilter('resolved')" data-filter="resolved" class="cfilter px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-600">Resolved</button>
           </div>
-          <span class="text-xs text-slate-500">Click <strong>Resolve Conflict</strong> on any card to record a decision &amp; update the risk score.</span>
+          <span class="resolve-helper-hint text-xs text-slate-500">Click <strong>Resolve Conflict</strong> on any card to record a decision &amp; update the risk score.</span>
         </div>
         <div id="conflicts-list" class="space-y-4"></div>
       </div>
@@ -552,7 +552,7 @@
           <pre id="email-body" class="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-5"></pre>
 
           <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Decision Checklist</h4>
+            <h4 id="email-checklist-heading" class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Decision Checklist</h4>
             <ul id="email-checklist" class="list-disc pl-5 text-sm text-slate-700 space-y-1.5"></ul>
           </div>
 
@@ -664,6 +664,7 @@
             Submit Feedback
           </button>
         </div>
+        <div id="fb-confirmed-note" class="hidden mt-2 text-xs font-semibold text-emerald-700">✓ Feedback saved — thank you for validating CrossCheck!</div>
       </div>
     </div>
   </section>
@@ -818,7 +819,13 @@ let clientOverrides = { provider: '', model: '', apiKey: '', baseUrl: '' };
 let askHistory = [];
 let askCitationsRegistry = [];
 let selectedFeedbackRating = 0;
+let feedbackSubmittedForCurrentAudit = false;
 let lastShareUrl = '';
+
+function syncDrawerScrollLock() {
+  const anyOpen = document.querySelectorAll('.drawer-backdrop.open').length > 0;
+  document.body.classList.toggle('overflow-hidden', anyOpen);
+}
 
 function getSessionId() {
   let sid = localStorage.getItem('crosscheck_session_id');
@@ -882,6 +889,9 @@ function switchView(name) {
     }
   });
 
+  if (name === 'upload' && window.location.search.includes('report=')) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
   if (name === 'archive') refreshArchive();
 }
 
@@ -1206,6 +1216,7 @@ async function consumeAuditStream(response) {
         renderAuditReport(result);
         switchSubView('conflicts');
         refreshArchive();
+        loadPilotStats();
         switchView('report');
         showToast('CrossCheck audit complete');
       }
@@ -1427,22 +1438,34 @@ function recalcLocalRiskScore(data) {
   data.audit_summary.conflict_counts = { high, medium: med, low, total: openTotal, ambiguities: ambs.length };
 }
 
-function renderAuditReport(data) {
+function renderAuditReport(data, opts = {}) {
+  const preserve = Boolean(opts.preserveInteractiveState);
   currentAuditData = data;
-  lastAddendumData = null;
-  askHistory = [];
-  askCitationsRegistry = [];
-  lastShareUrl = '';
-  document.getElementById('addendum-box')?.classList.add('hidden');
-  document.getElementById('share-link-bar')?.classList.add('hidden');
-  document.getElementById('shared-banner')?.classList.toggle('hidden', !data._read_only_shared);
-  const askLog = document.getElementById('ask-chat-log');
-  if (askLog) {
-    askLog.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">Ask any question about this bundle to get cited answers linked directly to the Source Inspector.</div>';
+  const isSharedReadOnly = Boolean(data._read_only_shared);
+
+  if (!preserve) {
+    lastAddendumData = null;
+    askHistory = [];
+    askCitationsRegistry = [];
+    lastShareUrl = isSharedReadOnly ? window.location.href : '';
+    feedbackSubmittedForCurrentAudit = false;
+    document.getElementById('addendum-box')?.classList.add('hidden');
+    const addBtn = document.getElementById('btn-gen-addendum');
+    if (addBtn) addBtn.textContent = 'Generate Binding Addendum (EN / 中文)';
+    document.getElementById('share-link-bar')?.classList.add('hidden');
+    const askLog = document.getElementById('ask-chat-log');
+    if (askLog) {
+      askLog.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">Ask any question about this bundle to get cited answers linked directly to the Source Inspector.</div>';
+    }
+    resetFeedbackWidget();
   }
-  setFeedbackRating(0);
-  const fbComment = document.getElementById('fb-comment');
-  if (fbComment) fbComment.value = '';
+
+  document.getElementById('shared-banner')?.classList.toggle('hidden', !isSharedReadOnly);
+  document.querySelectorAll('.resolve-helper-hint').forEach(el => el.classList.toggle('hidden', isSharedReadOnly));
+  const shareBtn = document.getElementById('btn-share-report');
+  if (shareBtn && !shareBtn.disabled) {
+    shareBtn.textContent = isSharedReadOnly ? 'Copy Share Link' : 'Share Report Link';
+  }
   document.getElementById('report-empty').classList.add('hidden');
   document.getElementById('report-body').classList.remove('hidden');
 
@@ -1506,8 +1529,9 @@ function renderAuditReport(data) {
     const canInspect = Boolean(srcMap[d.filename]);
     return `
       <button type="button" ${canInspect ? `onclick="openDocFromRibbon(${dIdx})"` : 'disabled'}
+              title="Authority Precedence Tier ${d.precedence_rank}"
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs ${canInspect ? 'hover:border-sky-400 hover:bg-sky-50/60 cursor-pointer' : ''}">
-        <span class="mono text-[10px] font-bold text-sky-800 bg-sky-100 px-1.5 rounded">#${d.precedence_rank}</span>
+        <span class="mono text-[10px] font-bold text-sky-800 bg-sky-100 px-1.5 rounded">P${d.precedence_rank}</span>
         <span class="font-semibold text-slate-800">${escHtml(d.filename)}</span>
         <span class="mono text-[10px] uppercase text-slate-500">${escHtml(d.detected_language)}</span>
         <span class="text-[10px] text-slate-400">${escHtml(d.doc_type)}</span>
@@ -1552,6 +1576,7 @@ function renderConflictsList() {
     return;
   }
 
+  const isSharedReadOnly = Boolean(currentAuditData?._read_only_shared);
   container.innerHTML = filtered.map(({ c, idx }) => {
     const sevClass = c.resolved
       ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
@@ -1575,8 +1600,11 @@ function renderConflictsList() {
         : '';
       return `
         <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div class="flex items-center justify-between gap-2 mb-1.5">
-            <span class="mono text-[11px] font-bold text-slate-700 truncate">${escHtml(ev.file)}${ev.location ? ' · ' + escHtml(ev.location) : ''}</span>
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1.5">
+            <div class="min-w-0 flex items-center gap-1 max-w-full">
+              <span class="mono text-[11px] font-bold text-slate-700 truncate">${escHtml(ev.file)}</span>
+              ${ev.location ? `<span class="mono text-[11px] font-bold text-slate-500 shrink-0">· ${escHtml(ev.location)}</span>` : ''}
+            </div>
             <div class="flex items-center gap-2 shrink-0">
               ${inspectBtn}
               ${vBadge}
@@ -1595,14 +1623,19 @@ function renderConflictsList() {
       ? `<div class="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
            <strong>✓ Resolved Decision:</strong> ${escHtml(c.chosen_resolution)}
          </div>`
-      : `<div class="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
-           <div class="text-xs text-slate-600">
-             <strong class="text-slate-800">Recommendation:</strong> ${escHtml(c.recommended_resolution || 'Confirm governing clause with client.')}
-           </div>
-           <button onclick="openResolveDrawer(${idx})" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition shrink-0 cursor-pointer">
-             Resolve Conflict &rarr;
-           </button>
-         </div>`;
+      : isSharedReadOnly
+        ? `<div class="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+             <div><strong class="text-slate-800">Recommendation:</strong> ${escHtml(c.recommended_resolution || 'Confirm governing clause with client.')}</div>
+             <span class="text-[11px] text-slate-400 font-medium">Read-only shared view</span>
+           </div>`
+        : `<div class="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+             <div class="text-xs text-slate-600">
+               <strong class="text-slate-800">Recommendation:</strong> ${escHtml(c.recommended_resolution || 'Confirm governing clause with client.')}
+             </div>
+             <button onclick="openResolveDrawer(${idx})" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition shrink-0 cursor-pointer">
+               Resolve Conflict &rarr;
+             </button>
+           </div>`;
 
     return `
       <article class="bg-white rounded-2xl border border-slate-200 border-l-4 ${borderLeft} p-5 shadow-xs">
@@ -1615,7 +1648,7 @@ function renderConflictsList() {
             <span class="mono text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600">${escHtml(c.category)}</span>
             <span class="mono text-[10px] text-slate-400">${escHtml(c.conflict_type)}</span>
           </div>
-          ${c.resolved ? `<button onclick="openResolveDrawer(${idx})" class="text-[11px] font-semibold text-slate-400 hover:text-slate-700 underline">Edit decision</button>` : ''}
+          ${c.resolved && !isSharedReadOnly ? `<button onclick="openResolveDrawer(${idx})" class="text-[11px] font-semibold text-slate-400 hover:text-slate-700 underline">Edit decision</button>` : ''}
         </div>
         <h3 class="text-base font-extrabold text-slate-900">${escHtml(c.title)}</h3>
         <p class="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">${escHtml(c.explanation)}</p>
@@ -1669,10 +1702,10 @@ function setEmailLang(lang) {
 
 function formatEmailBody(raw) {
   if (!raw) return '';
-  // Insert clean line breaks before inline numbered items (both ASCII spaces and CJK punctuation like "。2. ")
+  // Split inline numbered items (only when followed by item text, so "PostgreSQL 16.\n4. Legal" stays intact)
   return String(raw)
-    .replace(/([^\n])\s+(\d+\.\s)/g, '$1\n\n$2')
-    .replace(/([。！？：:；;])\s*(\d+\.\s)/g, '$1\n\n$2')
+    .replace(/([^\n])[ \t]+(\d+\.[ \t]+(?=[A-Za-z\u4e00-\u9fff“"'(【]))/g, '$1\n\n$2')
+    .replace(/([。！？：:；;])[ \t]*(\d+\.[ \t]+(?=[A-Za-z\u4e00-\u9fff“"'(【]))/g, '$1\n\n$2')
     .trim();
 }
 
@@ -1683,6 +1716,8 @@ function renderClarificationEmail() {
     ? (draft.chinese_body || draft.english_body || '暂无中文草稿。')
     : (draft.english_body || 'No clarification email generated.');
   document.getElementById('email-body').textContent = formatEmailBody(rawBody);
+  const chkHead = document.getElementById('email-checklist-heading');
+  if (chkHead) chkHead.textContent = currentEmailLang === 'zh' ? '待确认决策清单' : 'Decision Checklist';
   const checklist = draft.questions_checklist || [];
   document.getElementById('email-checklist').innerHTML = checklist.length
     ? checklist.map(q => `<li>${escHtml(q)}</li>`).join('')
@@ -1847,11 +1882,13 @@ function openResolveDrawer(idx) {
     `).join('');
 
   document.getElementById('resolve-drawer').classList.add('open');
+  syncDrawerScrollLock();
 }
 
 function closeResolveDrawer() {
   document.getElementById('resolve-drawer').classList.remove('open');
   resolvingConflictIndex = null;
+  syncDrawerScrollLock();
 }
 
 async function markConflictResolved(idx, chosenText) {
@@ -1859,9 +1896,9 @@ async function markConflictResolved(idx, chosenText) {
   c.resolved = true;
   c.chosen_resolution = chosenText;
   recalcLocalRiskScore(currentAuditData);
-  renderAuditReport(currentAuditData);
+  renderAuditReport(currentAuditData, { preserveInteractiveState: true });
 
-  if (currentArchiveFilename) {
+  if (currentArchiveFilename && !currentAuditData._read_only_shared) {
     try {
       await fetch(`/api/samples/${encodeURIComponent(currentArchiveFilename)}`, {
         method: 'PATCH',
@@ -1970,6 +2007,7 @@ function openSourceViewer(filename, location = '', quote = '') {
   }).join('');
 
   document.getElementById('source-drawer').classList.add('open');
+  syncDrawerScrollLock();
 
   const firstHit = [...matchedLines][0] || targetLineHint;
   if (firstHit) {
@@ -1981,6 +2019,7 @@ function openSourceViewer(filename, location = '', quote = '') {
 
 function closeSourceViewer() {
   document.getElementById('source-drawer').classList.remove('open');
+  syncDrawerScrollLock();
 }
 
 // ── EXPORTS (PRINT-TO-PDF ON EDGE, CSV CONFLICT REGISTER, DOCX, JSON) ────────
@@ -2188,10 +2227,12 @@ function openSettingsDrawer() {
   document.getElementById('set-apikey').value = clientOverrides.apiKey;
   document.getElementById('set-baseurl').value = clientOverrides.baseUrl;
   document.getElementById('settings-drawer').classList.add('open');
+  syncDrawerScrollLock();
 }
 
 function closeSettingsDrawer() {
   document.getElementById('settings-drawer').classList.remove('open');
+  syncDrawerScrollLock();
 }
 
 function saveSettings() {
@@ -2240,12 +2281,12 @@ async function askAuditorQuestion() {
   btn.textContent = 'Thinking…';
 
   const qNode = document.createElement('div');
-  qNode.className = 'p-3 rounded-xl bg-sky-700 text-white text-xs font-medium ml-8';
+  qNode.className = 'p-3 rounded-xl bg-sky-700 text-white text-xs font-medium ml-auto w-fit max-w-[85%] break-words';
   qNode.textContent = q;
   log.appendChild(qNode);
 
   const pendingNode = document.createElement('div');
-  pendingNode.className = 'p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-400 mr-8';
+  pendingNode.className = 'p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-400 mr-4 max-w-full';
   pendingNode.textContent = 'Auditing source documents & verifying citations…';
   log.appendChild(pendingNode);
   log.scrollTop = log.scrollHeight;
@@ -2277,16 +2318,16 @@ async function askAuditorQuestion() {
         : 'bg-amber-50 text-amber-800 border-amber-200';
       const mark = c.verified_in_source ? '✓' : '⚠';
       return `<button type="button" ${hasSrc ? `onclick="inspectAskCitation(${regIdx})"` : ''}
-                      class="text-left inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${badgeCls} text-[11px] hover:border-sky-500 cursor-pointer">
-                <span class="mono font-bold">${mark} ${escHtml(c.file)}${c.location ? ' · ' + escHtml(c.location) : ''}</span>
-                <span class="truncate max-w-[220px]">“${escHtml(c.original_quote)}”</span>
+                      class="max-w-full min-w-0 text-left inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-lg border ${badgeCls} text-[11px] hover:border-sky-500 cursor-pointer">
+                <span class="mono font-bold break-all">${mark} ${escHtml(c.file)}${c.location ? ' · ' + escHtml(c.location) : ''}</span>
+                <span class="break-words min-w-0 max-w-full text-slate-700">“${escHtml(c.original_quote)}”</span>
               </button>`;
     }).join('');
 
-    pendingNode.className = 'p-3.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 mr-4 space-y-2 shadow-2xs';
+    pendingNode.className = 'p-3.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 max-w-full overflow-hidden space-y-2 shadow-2xs';
     pendingNode.innerHTML = `
-      <div class="whitespace-pre-wrap leading-relaxed">${escHtml(res.answer || '')}</div>
-      ${citPills ? `<div class="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">${citPills}</div>` : ''}
+      <div class="whitespace-pre-wrap break-words leading-relaxed">${escHtml(res.answer || '')}</div>
+      ${citPills ? `<div class="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5 max-w-full">${citPills}</div>` : ''}
       <div class="mono text-[10px] text-slate-400">Model: ${escHtml(res.model || '')} · Verified citations: ${res.verified_count ?? 0}/${res.total_citations ?? 0}</div>
     `;
   } catch (e) {
@@ -2302,6 +2343,17 @@ async function askAuditorQuestion() {
 // ── 1-CLICK SHAREABLE REPORT LINKS & PILOT FEEDBACK ──────────────────────────
 async function shareCurrentReport() {
   if (!currentAuditData) return;
+  if (currentAuditData._read_only_shared && lastShareUrl) {
+    const bar = document.getElementById('share-link-bar');
+    const href = document.getElementById('share-link-href');
+    if (href) { href.href = lastShareUrl; href.textContent = lastShareUrl; }
+    bar?.classList.remove('hidden');
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(lastShareUrl); } catch (_) {}
+    }
+    showToast('Copied public report URL');
+    return;
+  }
   const archiveName = currentArchiveFilename || currentAuditData._archive_filename || `shared_${Date.now()}.json`;
   const btn = document.getElementById('btn-share-report');
   if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
@@ -2329,7 +2381,10 @@ async function shareCurrentReport() {
   } catch (e) {
     showError(e.message || String(e));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Share Report Link'; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = currentAuditData?._read_only_shared ? 'Copy Share Link' : 'Share Report Link';
+    }
   }
 }
 
@@ -2344,7 +2399,7 @@ async function loadSharedReport(shareId) {
     const resp = await fetch(`/api/shared/${encodeURIComponent(shareId)}`);
     if (!resp.ok) throw new Error('Shared report link was not found or expired.');
     const data = await resp.json();
-    currentArchiveFilename = data._archive_filename || null;
+    currentArchiveFilename = null;
     renderAuditReport(data);
     switchSubView('conflicts');
     switchView('report');
@@ -2355,6 +2410,7 @@ async function loadSharedReport(shareId) {
 }
 
 function setFeedbackRating(n) {
+  if (feedbackSubmittedForCurrentAudit && n !== 0) return;
   selectedFeedbackRating = n;
   document.querySelectorAll('.fb-star').forEach(btn => {
     const starVal = parseInt(btn.dataset.star || '0', 10);
@@ -2363,14 +2419,35 @@ function setFeedbackRating(n) {
   });
 }
 
+function resetFeedbackWidget() {
+  feedbackSubmittedForCurrentAudit = false;
+  setFeedbackRating(0);
+  const roleEl = document.getElementById('fb-role');
+  const commentEl = document.getElementById('fb-comment');
+  const btn = document.getElementById('btn-submit-feedback');
+  const note = document.getElementById('fb-confirmed-note');
+  if (roleEl) roleEl.disabled = false;
+  if (commentEl) { commentEl.disabled = false; commentEl.value = ''; }
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'Submit Feedback';
+    btn.className = 'px-4 py-2 rounded-xl bg-slate-900 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer shrink-0';
+  }
+  note?.classList.add('hidden');
+  document.querySelectorAll('.fb-star').forEach(b => { b.disabled = false; });
+}
+
 async function submitPilotFeedback() {
+  if (feedbackSubmittedForCurrentAudit) return;
   if (!selectedFeedbackRating) {
     showToast('Please select 1 to 5 stars first');
     return;
   }
   const btn = document.getElementById('btn-submit-feedback');
-  const role = document.getElementById('fb-role')?.value || 'other';
-  const comment = (document.getElementById('fb-comment')?.value || '').trim();
+  const roleEl = document.getElementById('fb-role');
+  const commentEl = document.getElementById('fb-comment');
+  const role = roleEl?.value || 'other';
+  const comment = (commentEl?.value || '').trim();
   const auditId = currentArchiveFilename || currentAuditData?._archive_filename || '';
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
@@ -2380,12 +2457,21 @@ async function submitPilotFeedback() {
       body: JSON.stringify({ audit_id: auditId, rating: selectedFeedbackRating, role, comment }),
     });
     if (!resp.ok) throw new Error(`Feedback HTTP ${resp.status}`);
+    feedbackSubmittedForCurrentAudit = true;
+    if (roleEl) roleEl.disabled = true;
+    if (commentEl) commentEl.disabled = true;
+    document.querySelectorAll('.fb-star').forEach(b => { b.disabled = true; });
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '✓ Feedback Saved';
+      btn.className = 'px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold shrink-0 cursor-default';
+    }
+    document.getElementById('fb-confirmed-note')?.classList.remove('hidden');
     showToast('Thank you! Feedback recorded.');
     loadPilotStats();
   } catch (e) {
-    showError(e.message || String(e));
-  } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Submit Feedback'; }
+    showError(e.message || String(e));
   }
 }
 

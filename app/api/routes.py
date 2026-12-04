@@ -591,9 +591,12 @@ async def share_audit_report(filename: str, request: Request):
     session_dir = get_session_dir(request)
     archive_path = os.path.join(session_dir, filename)
     audit_payload = None
+    existing_session_share_id = ""
     if os.path.isfile(archive_path):
         with open(archive_path, encoding="utf-8") as f:
             audit_payload = json.load(f)
+            if isinstance(audit_payload, dict):
+                existing_session_share_id = str(audit_payload.get("_share_id") or "").strip()
 
     try:
         raw_body = await request.body()
@@ -607,16 +610,19 @@ async def share_audit_report(filename: str, request: Request):
     if not isinstance(audit_payload, dict) or not audit_payload:
         raise HTTPException(status_code=404, detail="Audit report not found")
 
+    os.makedirs(SHARED_DIR, exist_ok=True)
     raw_sid = str(audit_payload.get("_share_id") or "").strip()
     share_id = raw_sid if re.match(r"^[A-Za-z0-9_-]{6,32}$", raw_sid) else uuid.uuid4().hex[:10]
+    candidate_shared_path = os.path.join(SHARED_DIR, f"{share_id}.json")
+    if os.path.isfile(candidate_shared_path) and existing_session_share_id != share_id:
+        share_id = uuid.uuid4().hex[:10]
+        candidate_shared_path = os.path.join(SHARED_DIR, f"{share_id}.json")
     audit_payload["_share_id"] = share_id
     if os.path.isfile(archive_path):
         with open(archive_path, "w", encoding="utf-8") as f:
             json.dump(audit_payload, f, ensure_ascii=False, indent=2)
 
-    os.makedirs(SHARED_DIR, exist_ok=True)
-    shared_path = os.path.join(SHARED_DIR, f"{share_id}.json")
-    with open(shared_path, "w", encoding="utf-8") as f:
+    with open(candidate_shared_path, "w", encoding="utf-8") as f:
         json.dump(sanitize_result(audit_payload), f, ensure_ascii=False, indent=2)
 
     base = str(request.base_url).rstrip("/")

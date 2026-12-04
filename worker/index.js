@@ -177,6 +177,25 @@ function jsonResponse(obj, status = 200) {
   });
 }
 
+function escHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+async function safeReadJson(request) {
+  try {
+    const data = await request.json();
+    if (!data || typeof data !== "object") return { ok: false, data: null };
+    return { ok: true, data };
+  } catch (_) {
+    return { ok: false, data: null };
+  }
+}
+
 function getSessionId(request) {
   const sid = request.headers.get("X-Session-Id") || "default";
   return /^[a-f0-9-]{36}$/.test(sid) ? sid : "default";
@@ -840,7 +859,8 @@ function streamAudit(request, env, parsedFiles, options = {}) {
         agentTrace.push(step4);
         send("agent_trace", step4);
 
-        const archiveName = `audit_${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15)}_${Math.random().toString(16).slice(2, 8)}.json`;
+        const ts = new Date().toISOString().replace(/[-:]/g, "").replace("T", "_").slice(0, 15);
+        const archiveName = `audit_${ts}_${Math.random().toString(16).slice(2, 8)}.json`;
         const shareId = makeShareId();
         const result = {
           schema_version: "2.0",
@@ -1038,8 +1058,16 @@ export default {
     }
 
     if (method === "POST" && (path === "/api/audit" || path === "/generate_document")) {
-      const formData = await request.formData();
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch (_) {
+        return jsonResponse({ detail: "Expected multipart/form-data upload." }, 400);
+      }
       const uploaded = formData.getAll("files");
+      if (uploaded.length > 10) {
+        return jsonResponse({ detail: "Too many files. Maximum is 10 per request." }, 400);
+      }
       const isPreExtracted = request.headers.get("X-Pre-Extracted") === "true";
       const playbook = String(formData.get("playbook") || "general");
       const customRules = String(formData.get("custom_rules") || "");
@@ -1050,6 +1078,7 @@ export default {
       } catch (_) {}
 
       const parsedFiles = [];
+      let totalChars = 0;
       for (const item of uploaded) {
         if (!item || typeof item.text !== "function") continue;
         const fname = item.name || "untitled.txt";
@@ -1060,6 +1089,10 @@ export default {
         }
         let content = await item.text();
         if (fname.toLowerCase().endsWith(".csv")) content = parseCsvText(content);
+        totalChars += content.length;
+        if (totalChars > 500000) {
+          return jsonResponse({ detail: "Total extracted text exceeds the 500,000 character limit." }, 400);
+        }
         const [docType, inferredRank] = inferDocTypeAndPrecedence(fname, content);
         parsedFiles.push({
           filename: fname,
@@ -1081,7 +1114,9 @@ export default {
       if (!cfg.apiKey) {
         return jsonResponse({ detail: "Gemini API key is not configured." }, 400);
       }
-      const data = await request.json();
+      const parsedOcr = await safeReadJson(request);
+      if (!parsedOcr.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+      const data = parsedOcr.data;
       const mimeType = String(data.mime_type || "application/pdf");
       const dataBase64 = String(data.data_base64 || "").trim();
       const filename = String(data.filename || "scanned_document");
@@ -1127,8 +1162,9 @@ export default {
     }
 
     if (method === "POST" && path === "/api/amendment") {
-      const data = await request.json();
-      return jsonResponse(buildDeterministicAmendment(data));
+      const parsedAm = await safeReadJson(request);
+      if (!parsedAm.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+      return jsonResponse(buildDeterministicAmendment(parsedAm.data));
     }
 
     if (method === "GET" && path === "/api/samples") {
@@ -1172,22 +1208,32 @@ export default {
         return jsonResponse(store.get(fn));
       }
       if (method === "PATCH") {
-        const updated = await request.json();
-        store.set(fn, updated);
+        const parsedPatch = await safeReadJson(request);
+        if (!parsedPatch.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+        const updated = parsedPatch.data;
         if (env?.DB) {
           try {
+            const ownerRow = await env.DB.prepare(
+              "SELECT session_id FROM audits WHERE id = ?1 LIMIT 1"
+            ).bind(fn).first();
+            if (ownerRow && ownerRow.session_id !== sessionId) {
+              return jsonResponse({ detail: "Forbidden: cannot modify another session's audit" }, 403);
+            }
             await saveAuditToD1(env, sessionId, fn, updated);
           } catch (err) {
             console.error("D1 PATCH sample error:", err);
           }
         }
+        store.set(fn, updated);
         return jsonResponse({ ok: true });
       }
     }
 
     if (method === "POST" && path === "/api/ask") {
       const cfg = resolveRequestConfig(request, env);
-      const body = await request.json();
+      const parsedAsk = await safeReadJson(request);
+      if (!parsedAsk.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+      const body = parsedAsk.data;
       const question = String(body?.question || "").trim();
       if (!question) return jsonResponse({ detail: "Question cannot be empty." }, 400);
       if (question.length > 1000) return jsonResponse({ detail: "Question exceeds 1000 characters." }, 400);
@@ -1257,20 +1303,24 @@ Return JSON:
         question,
       };
 
-      const resp = await callLLMJson(
-        cfg,
-        askSystem,
-        `AUDIT CONTEXT:\n${JSON.stringify(askPayload, null, 2)}\n\nNUMBERED SOURCE DOCUMENTS:\n${sourceBlock}`,
-        0.1
-      );
-      const citations = verifyCitations(resp.data?.citations || []);
-      return jsonResponse({
-        answer: String(resp.data?.answer || "No grounded answer returned.").trim(),
-        citations,
-        verified_count: citations.filter((c) => c.verified_in_source).length,
-        total_citations: citations.length,
-        model: resp.model || cfg.model,
-      });
+      try {
+        const resp = await callLLMJson(
+          cfg,
+          askSystem,
+          `AUDIT CONTEXT:\n${JSON.stringify(askPayload, null, 2)}\n\nNUMBERED SOURCE DOCUMENTS:\n${sourceBlock}`,
+          0.1
+        );
+        const citations = verifyCitations(resp.data?.citations || []);
+        return jsonResponse({
+          answer: String(resp.data?.answer || "No grounded answer returned.").trim(),
+          citations,
+          verified_count: citations.filter((c) => c.verified_in_source).length,
+          total_citations: citations.length,
+          model: resp.model || cfg.model,
+        });
+      } catch (err) {
+        return jsonResponse({ detail: `Ask the Auditor failed: ${err?.message || String(err)}` }, 503);
+      }
     }
 
     if (method === "POST" && path.startsWith("/api/share/")) {
@@ -1279,6 +1329,25 @@ Return JSON:
         return jsonResponse({ detail: "Invalid archive name" }, 400);
       }
       const sessionId = getSessionId(request);
+      if (env?.DB) {
+        try {
+          const existing = await env.DB.prepare(
+            "SELECT session_id, share_id, is_public FROM audits WHERE id = ?1 LIMIT 1"
+          ).bind(archiveName).first();
+          if (existing && existing.session_id !== sessionId) {
+            if (existing.is_public === 1 && existing.share_id) {
+              return jsonResponse({
+                share_id: existing.share_id,
+                share_url: `${url.origin}/?report=${encodeURIComponent(existing.share_id)}`,
+                public: true,
+              });
+            }
+            return jsonResponse({ detail: "Forbidden: cannot share another session's private audit" }, 403);
+          }
+        } catch (err) {
+          console.error("D1 share check error:", err);
+        }
+      }
       const store = getSessionStore(sessionId);
       let payload = store.get(archiveName) || null;
       try {
@@ -1347,7 +1416,9 @@ Return JSON:
     }
 
     if (method === "POST" && path === "/api/feedback") {
-      const data = await request.json();
+      const parsedFb = await safeReadJson(request);
+      if (!parsedFb.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+      const data = parsedFb.data;
       const rating = parseInt(data?.rating, 10);
       if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
         return jsonResponse({ detail: "Rating must be an integer between 1 and 5." }, 400);
@@ -1394,16 +1465,18 @@ Return JSON:
     }
 
     if (method === "POST" && (path === "/export/pdf" || path === "/export/docx")) {
-      const data = await request.json();
+      const parsedExp = await safeReadJson(request);
+      if (!parsedExp.ok) return jsonResponse({ detail: "Invalid JSON body" }, 400);
+      const data = parsedExp.data;
       const summary = data.audit_summary || {};
       const conflicts = data.conflicts || [];
       if (path === "/export/docx") {
         const htmlDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>CrossCheck Audit</title></head><body style="font-family:Calibri,Arial,sans-serif">
-          <h1>CrossCheck Audit Report — ${summary.project_name || "Project"}</h1>
-          <p><strong>Risk Score:</strong> ${summary.risk_score ?? 0}/100 (${String(summary.risk_level || "low").toUpperCase()})</p>
-          <p>${summary.executive_verdict || ""}</p>
+          <h1>CrossCheck Audit Report — ${escHtml(summary.project_name || "Project")}</h1>
+          <p><strong>Risk Score:</strong> ${escHtml(summary.risk_score ?? 0)}/100 (${escHtml(String(summary.risk_level || "low").toUpperCase())})</p>
+          <p>${escHtml(summary.executive_verdict || "")}</p>
           <h2>Detected Conflicts (${conflicts.length})</h2>
-          <ul>${conflicts.map((c) => `<li><strong>[${c.id}] (${c.severity}) ${c.title}:</strong> ${c.explanation}</li>`).join("")}</ul>
+          <ul>${conflicts.map((c) => `<li><strong>[${escHtml(c.id)}] (${escHtml(c.severity)}) ${escHtml(c.title)}:</strong> ${escHtml(c.explanation)}</li>`).join("")}</ul>
         </body></html>`;
         return new Response(htmlDoc, {
           headers: {
