@@ -29,36 +29,63 @@ PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_url": "",
         "env_key": "GEMINI_API_KEY",
         "label": "Google Gemini API",
-    },
-    "groq": {
-        "model": "llama-3.3-70b-versatile",
-        "base_url": "https://api.groq.com/openai/v1",
-        "env_key": "GROQ_API_KEY",
-        "label": "GroqCloud",
+        "region": "global",
     },
     "deepseek": {
         "model": "deepseek-chat",
         "base_url": "https://api.deepseek.com/v1",
         "env_key": "DEEPSEEK_API_KEY",
         "label": "DeepSeek API",
+        "region": "china",
+    },
+    "qwen": {
+        "model": "qwen-plus",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "env_key": "DASHSCOPE_API_KEY",
+        "label": "Alibaba Qwen (DashScope)",
+        "region": "china",
+    },
+    "zhipu": {
+        "model": "glm-4-flash",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "env_key": "ZHIPU_API_KEY",
+        "label": "Zhipu GLM (BigModel)",
+        "region": "china",
+    },
+    "siliconflow": {
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "env_key": "SILICONFLOW_API_KEY",
+        "label": "SiliconFlow (硅基流动)",
+        "region": "china",
+    },
+    "groq": {
+        "model": "llama-3.3-70b-versatile",
+        "base_url": "https://api.groq.com/openai/v1",
+        "env_key": "GROQ_API_KEY",
+        "label": "GroqCloud",
+        "region": "global",
     },
     "openrouter": {
         "model": "qwen/qwen-2.5-72b-instruct:free",
         "base_url": "https://openrouter.ai/api/v1",
         "env_key": "OPENROUTER_API_KEY",
         "label": "OpenRouter",
+        "region": "global",
     },
     "openai_compat": {
         "model": "gpt-4o-mini",
         "base_url": "https://api.openai.com/v1",
         "env_key": "OPENAI_API_KEY",
         "label": "OpenAI-Compatible API",
+        "region": "global",
     },
     "local": {
         "model": "",
         "base_url": "http://localhost:1234/v1",
         "env_key": "",
         "label": "Local Server (LM Studio / Ollama)",
+        "region": "local",
     },
 }
 
@@ -89,6 +116,8 @@ class LLMConfig:
                     "id": pid,
                     "label": info["label"],
                     "default_model": info["model"],
+                    "base_url": info["base_url"],
+                    "region": info.get("region", "global"),
                 }
                 for pid, info in PROVIDER_DEFAULTS.items()
             ],
@@ -104,46 +133,75 @@ class LLMResponse:
     model: str
 
 
+def _detect_server_default_provider() -> str:
+    env_prov = (os.environ.get("LLM_PROVIDER") or "").strip().lower()
+    if env_prov:
+        return env_prov if env_prov in PROVIDER_DEFAULTS else "openai_compat"
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    if os.environ.get("GROQ_API_KEY"):
+        return "groq"
+    if os.environ.get("DEEPSEEK_API_KEY"):
+        return "deepseek"
+    if os.environ.get("DASHSCOPE_API_KEY"):
+        return "qwen"
+    if os.environ.get("ZHIPU_API_KEY"):
+        return "zhipu"
+    if os.environ.get("SILICONFLOW_API_KEY"):
+        return "siliconflow"
+    if os.environ.get("OPENROUTER_API_KEY"):
+        return "openrouter"
+    return "gemini"
+
+
 def resolve_llm_config(
     provider_override: Optional[str] = None,
     model_override: Optional[str] = None,
     api_key_override: Optional[str] = None,
     base_url_override: Optional[str] = None,
 ) -> LLMConfig:
-    """Build an LLMConfig from explicit overrides + environment variables."""
-    # Backwards-compatible auto-detection if LLM_PROVIDER isn't explicitly set
-    raw_provider = (provider_override or os.environ.get("LLM_PROVIDER") or "").strip().lower()
-    if not raw_provider:
-        if os.environ.get("GEMINI_API_KEY"):
-            raw_provider = "gemini"
-        elif os.environ.get("GROQ_API_KEY"):
-            raw_provider = "groq"
-        elif os.environ.get("DEEPSEEK_API_KEY"):
-            raw_provider = "deepseek"
-        elif os.environ.get("OPENROUTER_API_KEY"):
-            raw_provider = "openrouter"
-        else:
-            raw_provider = "gemini"
+    """Build an LLMConfig from explicit overrides + environment variables without leaking server keys across providers."""
+    server_default_provider = _detect_server_default_provider()
+    has_provider_override = bool((provider_override or "").strip())
+    has_base_url_override = bool((base_url_override or "").strip())
 
+    raw_provider = (provider_override or "").strip().lower() if has_provider_override else server_default_provider
     if raw_provider not in PROVIDER_DEFAULTS:
         raw_provider = "openai_compat"
 
     defaults = PROVIDER_DEFAULTS[raw_provider]
+    switched_provider = raw_provider != server_default_provider
 
-    model = (
-        (model_override or "").strip()
-        or (os.environ.get("LLM_MODEL") or "").strip()
-        or (os.environ.get("GROQ_MODEL") if raw_provider == "groq" else "")
-        or (os.environ.get("LM_STUDIO_MODEL") if raw_provider == "local" else "")
-        or defaults["model"]
-    )
+    if switched_provider:
+        model = (
+            (model_override or "").strip()
+            or (os.environ.get("GROQ_MODEL") if raw_provider == "groq" else "")
+            or (os.environ.get("LM_STUDIO_MODEL") if raw_provider == "local" else "")
+            or defaults["model"]
+        )
+    else:
+        model = (
+            (model_override or "").strip()
+            or (os.environ.get("LLM_MODEL") or "").strip()
+            or (os.environ.get("GROQ_MODEL") if raw_provider == "groq" else "")
+            or (os.environ.get("LM_STUDIO_MODEL") if raw_provider == "local" else "")
+            or defaults["model"]
+        )
 
     provider_env_key = defaults["env_key"]
-    api_key = (
-        (api_key_override or "").strip()
-        or (os.environ.get("LLM_API_KEY") or "").strip()
-        or (os.environ.get(provider_env_key, "").strip() if provider_env_key else "")
-    )
+    if switched_provider or has_base_url_override:
+        # Never inherit generic LLM_API_KEY when overriding provider or custom base URL (prevents key exfiltration)
+        api_key = (
+            (api_key_override or "").strip()
+            or (os.environ.get(provider_env_key, "").strip() if provider_env_key and not has_base_url_override else "")
+        )
+    else:
+        api_key = (
+            (api_key_override or "").strip()
+            or (os.environ.get("LLM_API_KEY") or "").strip()
+            or (os.environ.get(provider_env_key, "").strip() if provider_env_key else "")
+        )
+
     if raw_provider == "local" and not api_key:
         api_key = "local-no-key"
 
@@ -151,6 +209,8 @@ def resolve_llm_config(
         host = os.environ.get("LM_STUDIO_HOST", "localhost")
         default_local_url = f"http://{host}:1234/v1"
         base_url = (base_url_override or "").strip() or (os.environ.get("LLM_BASE_URL") or "").strip() or default_local_url
+    elif switched_provider:
+        base_url = (base_url_override or "").strip() or defaults["base_url"]
     else:
         base_url = (base_url_override or "").strip() or (os.environ.get("LLM_BASE_URL") or "").strip() or defaults["base_url"]
 

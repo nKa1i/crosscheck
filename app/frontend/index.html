@@ -134,9 +134,15 @@
 
   <!-- Error Toast / Banner -->
   <div id="error-banner" class="hidden mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start justify-between gap-4">
-    <div>
-      <strong class="font-bold block mb-0.5">Audit Error</strong>
-      <span id="error-text"></span>
+    <div class="space-y-2">
+      <div>
+        <strong class="font-bold block mb-0.5">Audit Error</strong>
+        <span id="error-text"></span>
+      </div>
+      <button id="error-byok-cta" type="button" onclick="hideError(); openSettingsDrawer();"
+              class="hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold shadow-xs cursor-pointer">
+        Plug In Your Own API Key &rarr;
+      </button>
     </div>
     <button onclick="hideError()" class="text-red-500 hover:text-red-700 font-bold text-lg leading-none">&times;</button>
   </div>
@@ -163,6 +169,17 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <!-- Left: Upload + Precedence Queue -->
       <div class="lg:col-span-7 space-y-5">
+      <!-- Quota & BYOK Status Strip -->
+      <div id="quota-byok-bar" class="hidden rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs bg-sky-50/80 border-sky-200 text-sky-900">
+        <div class="min-w-0">
+          <span id="quota-byok-text" class="font-semibold">Checking shared demo quota…</span>
+        </div>
+        <button id="quota-byok-btn" type="button" onclick="openSettingsDrawer()"
+                class="px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-[11px] transition cursor-pointer shrink-0">
+          Use Your Own API Key (Unlimited)
+        </button>
+      </div>
+
       <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Upload Project Bundle</h2>
@@ -739,35 +756,59 @@
       </div>
 
       <div>
-        <label for="set-provider" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Override Provider (Optional)</label>
-        <select id="set-provider" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
-          <option value="">Use server default (.env)</option>
-          <option value="gemini">Google Gemini API (gemini-4-hydrogen)</option>
-          <option value="groq">GroqCloud (llama-3.3-70b-versatile)</option>
-          <option value="deepseek">DeepSeek API (deepseek-chat)</option>
-          <option value="openrouter">OpenRouter (qwen-2.5-72b:free)</option>
-          <option value="openai_compat">Custom OpenAI-Compatible</option>
-          <option value="local">Local Server (LM Studio / Ollama)</option>
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <label for="set-provider" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Provider Preset</label>
+          <a id="set-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"
+             class="text-[11px] font-bold text-sky-700 hover:underline">Get API Key &#8599;</a>
+        </div>
+        <select id="set-provider" onchange="onProviderSelectChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white">
+          <option value="">Use server default (Shared Demo Quota)</option>
+          <optgroup label="China-Friendly Providers (No VPN Needed)">
+            <option value="deepseek">DeepSeek API (deepseek-chat)</option>
+            <option value="qwen">Alibaba Qwen · DashScope (qwen-plus)</option>
+            <option value="zhipu">Zhipu GLM · BigModel (glm-4-flash Free Tier)</option>
+            <option value="siliconflow">SiliconFlow 硅基流动 (Qwen2.5-72B-Instruct)</option>
+          </optgroup>
+          <optgroup label="Global / Free-Tier Providers">
+            <option value="gemini">Google Gemini API (gemini-4-hydrogen)</option>
+            <option value="groq">GroqCloud (llama-3.3-70b-versatile)</option>
+            <option value="openrouter">OpenRouter (qwen-2.5-72b:free)</option>
+            <option value="openai_compat">Custom OpenAI-Compatible API</option>
+            <option value="local">Local Server (LM Studio / Ollama)</option>
+          </optgroup>
         </select>
+        <p id="set-provider-hint" class="text-[11px] text-slate-500 mt-1">Using shared demo server quota unless you enter your own key below.</p>
       </div>
 
       <div>
         <label for="set-model" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Model Name Override</label>
-        <input id="set-model" type="text" placeholder="e.g. gemini-4-hydrogen or gemini-3.5-flash-lite"
+        <input id="set-model" type="text" placeholder="e.g. deepseek-chat, qwen-plus, glm-4-flash, or gemini-4-hydrogen"
                class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
       </div>
 
       <div>
-        <label for="set-apikey" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Session API Key Override (Memory Only)</label>
-        <input id="set-apikey" type="password" autocomplete="off" placeholder="Leave blank to use server .env key"
+        <label for="set-apikey" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Your API Key (BYOK — Memory / Session Only)</label>
+        <input id="set-apikey" type="password" autocomplete="off" placeholder="Paste your API key for unlimited runs (never saved on server)"
                class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
-        <p class="text-[11px] text-slate-400 mt-1">Sent only via request header; never saved to disk or server logs.</p>
+        <label class="mt-2 inline-flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+          <input id="set-remember-tab" type="checkbox" class="rounded border-slate-300 text-sky-700">
+          <span>Remember key in this browser tab only (cleared automatically when tab closes)</span>
+        </label>
+        <p class="text-[11px] text-slate-400 mt-1">Sent only in request headers to run your audit; never logged or stored in D1.</p>
       </div>
 
       <div>
         <label for="set-baseurl" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Custom Base URL (Optional)</label>
-        <input id="set-baseurl" type="text" placeholder="e.g. http://localhost:1234/v1"
+        <input id="set-baseurl" type="text" placeholder="e.g. https://api.deepseek.com/v1"
                class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mono">
+      </div>
+
+      <div class="pt-1 flex items-center justify-between gap-3">
+        <button id="btn-test-conn" type="button" onclick="testProviderConnection()"
+                class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer shrink-0">
+          Test Connection
+        </button>
+        <span id="set-test-status" class="text-xs font-medium text-slate-500 truncate"></span>
       </div>
     </div>
 
@@ -864,8 +905,29 @@ function showToast(msg) {
   window._toastTimer = setTimeout(() => t.classList.add('hidden'), 2600);
 }
 
-function showError(msg) {
+function restoreTabOverrides() {
+  try {
+    const raw = sessionStorage.getItem('crosscheck_tab_byok');
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') {
+        clientOverrides = {
+          provider: String(saved.provider || ''),
+          model: String(saved.model || ''),
+          apiKey: String(saved.apiKey || ''),
+          baseUrl: String(saved.baseUrl || ''),
+        };
+      }
+    }
+  } catch (_) {}
+}
+restoreTabOverrides();
+
+function showError(msg, opts = {}) {
   document.getElementById('error-text').textContent = msg;
+  const cta = document.getElementById('error-byok-cta');
+  const needsByok = Boolean(opts.showByokCta) || /quota|limit|api key|byok|429/i.test(String(msg || ''));
+  if (cta) cta.classList.toggle('hidden', !needsByok);
   document.getElementById('error-banner').classList.remove('hidden');
 }
 
@@ -980,7 +1042,7 @@ async function loadBenchmarkSummary() {
 
 async function loadConfig() {
   try {
-    const resp = await fetch('/api/config');
+    const resp = await fetch('/api/config', { headers: buildRequestHeaders() });
     serverConfig = await resp.json();
     updateProviderBadge();
   } catch (e) {
@@ -991,8 +1053,10 @@ async function loadConfig() {
 function updateProviderBadge() {
   const provider = clientOverrides.provider || serverConfig?.provider || 'gemini';
   const model = clientOverrides.model || serverConfig?.model || 'gemini-4-hydrogen';
-  const configured = Boolean(clientOverrides.apiKey || serverConfig?.configured);
-  document.getElementById('provider-label').textContent = `${provider} · ${model}`;
+  const usingByok = Boolean(clientOverrides.apiKey);
+  const configured = Boolean(usingByok || serverConfig?.configured);
+  const modeTag = usingByok ? 'BYOK' : (serverConfig?.demo_quota ? 'Demo' : '');
+  document.getElementById('provider-label').textContent = modeTag ? `${modeTag} · ${provider} · ${model}` : `${provider} · ${model}`;
   const dot = document.getElementById('provider-dot');
   dot.className = configured
     ? 'w-2 h-2 rounded-full bg-emerald-500'
@@ -1000,6 +1064,40 @@ function updateProviderBadge() {
   if (serverConfig) {
     document.getElementById('server-default-summary').textContent =
       `${serverConfig.provider_label} (${serverConfig.model}) — ${serverConfig.configured ? 'Key Configured ✓' : 'No Key in .env'}`;
+  }
+  updateQuotaByokBanner();
+}
+
+function updateQuotaByokBanner() {
+  const bar = document.getElementById('quota-byok-bar');
+  const txt = document.getElementById('quota-byok-text');
+  const btn = document.getElementById('quota-byok-btn');
+  if (!bar || !txt || !btn) return;
+  const usingByok = Boolean(clientOverrides.apiKey);
+  const quota = serverConfig?.demo_quota;
+  if (!quota && !usingByok) {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  if (usingByok) {
+    const pName = clientOverrides.provider || serverConfig?.provider || 'custom';
+    bar.className = 'rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs bg-emerald-50 border-emerald-200 text-emerald-900';
+    txt.textContent = `✓ Using Your Own API Key (Unlimited runs · ${pName})`;
+    btn.textContent = 'Change Provider';
+    btn.className = 'px-3 py-1.5 rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] transition cursor-pointer shrink-0';
+  } else if (quota.require_byok || quota.audits_remaining_today <= 0) {
+    bar.className = 'rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs bg-amber-50 border-amber-200 text-amber-900';
+    txt.textContent = quota.require_byok
+      ? 'Own API Key Required — select DeepSeek, Qwen, Zhipu, Groq, or Gemini to run audits.'
+      : `Shared Demo Quota reached (${quota.audits_used_today}/${quota.audits_limit_per_day} free audits used today). Plug in your own API key for unlimited runs.`;
+    btn.textContent = 'Plug In Your Own API Key →';
+    btn.className = 'px-3 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-[11px] transition cursor-pointer shrink-0';
+  } else {
+    bar.className = 'rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs bg-sky-50/80 border-sky-200 text-sky-900';
+    txt.textContent = `Shared Demo Quota: ${quota.audits_remaining_today} / ${quota.audits_limit_per_day} free audits left today (24h). Need unlimited runs or China-native models?`;
+    btn.textContent = 'Use Your Own API Key (Unlimited)';
+    btn.className = 'px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-[11px] transition cursor-pointer shrink-0';
   }
 }
 
@@ -1166,8 +1264,12 @@ function appendTraceLine(text, colorClass = 'text-slate-300') {
 async function consumeAuditStream(response) {
   if (!response.ok) {
     let msg = `HTTP ${response.status}`;
-    try { const err = await response.json(); msg = err.detail || msg; } catch (_) {}
-    throw new Error(msg);
+    let errCode = '';
+    try { const err = await response.json(); msg = err.detail || msg; errCode = err.code || ''; } catch (_) {}
+    const e = new Error(msg);
+    e.code = errCode;
+    e.status = response.status;
+    throw e;
   }
 
   const reader = response.body.getReader();
@@ -1217,6 +1319,7 @@ async function consumeAuditStream(response) {
         switchSubView('conflicts');
         refreshArchive();
         loadPilotStats();
+        loadConfig();
         switchView('report');
         showToast('CrossCheck audit complete');
       }
@@ -2221,11 +2324,48 @@ async function loadSampleByName(filename) {
 }
 
 // ── SETTINGS DRAWER ──────────────────────────────────────────────────────────
+const PROVIDER_META_UI = {
+  gemini:        { model: 'gemini-4-hydrogen', baseUrl: '', keyUrl: 'https://aistudio.google.com/apikey', hint: 'Global free tier via Google AI Studio.' },
+  deepseek:      { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com/api_keys', hint: 'Works directly in China without VPN (~¥1/M tokens).' },
+  qwen:          { model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', keyUrl: 'https://bailian.console.aliyun.com/', hint: 'Alibaba Cloud DashScope (works directly in China, free quota on signup).' },
+  zhipu:         { model: 'glm-4-flash', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys', hint: 'Zhipu BigModel (glm-4-flash is free tier and works directly in China).' },
+  siliconflow:   { model: 'Qwen/Qwen2.5-72B-Instruct', baseUrl: 'https://api.siliconflow.cn/v1', keyUrl: 'https://cloud.siliconflow.cn/account/ak', hint: 'SiliconFlow mainland endpoint hosting open Qwen/DeepSeek weights.' },
+  groq:          { model: 'llama-3.3-70b-versatile', baseUrl: 'https://api.groq.com/openai/v1', keyUrl: 'https://console.groq.com/keys', hint: 'Ultra-fast global free tier for Llama 3.3 70B.' },
+  openrouter:    { model: 'qwen/qwen-2.5-72b-instruct:free', baseUrl: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/keys', hint: 'Aggregates 100+ models including free-tier routes.' },
+  openai_compat: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', keyUrl: 'https://platform.openai.com/api-keys', hint: 'Any HTTPS OpenAI-compatible provider endpoint.' },
+  local:         { model: '', baseUrl: 'http://localhost:1234/v1', keyUrl: 'https://lmstudio.ai/', hint: 'Use with local Python backend + LM Studio / Ollama.' },
+};
+
+function onProviderSelectChange() {
+  const p = document.getElementById('set-provider')?.value || '';
+  const meta = PROVIDER_META_UI[p];
+  const modelEl = document.getElementById('set-model');
+  const baseEl = document.getElementById('set-baseurl');
+  const linkEl = document.getElementById('set-key-link');
+  const hintEl = document.getElementById('set-provider-hint');
+  if (meta) {
+    if (modelEl) modelEl.placeholder = meta.model || 'Model name';
+    if (baseEl) baseEl.placeholder = meta.baseUrl || 'Default provider endpoint';
+    if (linkEl) { linkEl.href = meta.keyUrl; linkEl.classList.remove('hidden'); }
+    if (hintEl) hintEl.textContent = meta.hint;
+  } else {
+    if (modelEl) modelEl.placeholder = 'Use server default';
+    if (baseEl) baseEl.placeholder = 'Optional custom HTTPS endpoint';
+    if (linkEl) { linkEl.href = 'https://aistudio.google.com/apikey'; }
+    if (hintEl) hintEl.textContent = 'Using shared demo server quota unless you enter your own key below.';
+  }
+}
+
 function openSettingsDrawer() {
   document.getElementById('set-provider').value = clientOverrides.provider;
   document.getElementById('set-model').value = clientOverrides.model;
   document.getElementById('set-apikey').value = clientOverrides.apiKey;
   document.getElementById('set-baseurl').value = clientOverrides.baseUrl;
+  const rem = document.getElementById('set-remember-tab');
+  if (rem) rem.checked = Boolean(sessionStorage.getItem('crosscheck_tab_byok'));
+  const st = document.getElementById('set-test-status');
+  if (st) st.textContent = '';
+  onProviderSelectChange();
   document.getElementById('settings-drawer').classList.add('open');
   syncDrawerScrollLock();
 }
@@ -2235,23 +2375,66 @@ function closeSettingsDrawer() {
   syncDrawerScrollLock();
 }
 
-function saveSettings() {
-  clientOverrides = {
+function _readDrawerOverrideDraft() {
+  return {
     provider: document.getElementById('set-provider').value.trim(),
     model:    document.getElementById('set-model').value.trim(),
     apiKey:   document.getElementById('set-apikey').value.trim(),
     baseUrl:  document.getElementById('set-baseurl').value.trim(),
   };
+}
+
+async function testProviderConnection() {
+  const btn = document.getElementById('btn-test-conn');
+  const st = document.getElementById('set-test-status');
+  const draft = _readDrawerOverrideDraft();
+  const headers = { 'X-Session-Id': getSessionId() };
+  if (draft.provider) headers['X-LLM-Provider'] = draft.provider;
+  if (draft.model)    headers['X-LLM-Model']    = draft.model;
+  if (draft.apiKey)   headers['X-LLM-Api-Key']  = draft.apiKey;
+  if (draft.baseUrl)  headers['X-LLM-Base-Url'] = draft.baseUrl;
+
+  if (btn) btn.disabled = true;
+  if (st) { st.className = 'text-xs font-medium text-slate-500 truncate'; st.textContent = 'Testing connection…'; }
+  try {
+    const resp = await fetch('/api/test-connection', { method: 'POST', headers });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (st) {
+      st.className = 'text-xs font-bold text-emerald-700 truncate';
+      st.textContent = `✓ Connected: ${data.model} (${data.latency_ms} ms)`;
+    }
+  } catch (e) {
+    if (st) {
+      st.className = 'text-xs font-bold text-red-700 truncate';
+      st.textContent = e.message || String(e);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function saveSettings() {
+  clientOverrides = _readDrawerOverrideDraft();
+  const remember = document.getElementById('set-remember-tab')?.checked;
+  try {
+    if (remember && (clientOverrides.apiKey || clientOverrides.provider)) {
+      sessionStorage.setItem('crosscheck_tab_byok', JSON.stringify(clientOverrides));
+    } else {
+      sessionStorage.removeItem('crosscheck_tab_byok');
+    }
+  } catch (_) {}
   updateProviderBadge();
   closeSettingsDrawer();
-  showToast('LLM settings applied for this session');
+  showToast(clientOverrides.apiKey ? 'Your API key is active (unlimited runs)' : 'LLM settings applied for this session');
 }
 
 function resetSettings() {
   clientOverrides = { provider: '', model: '', apiKey: '', baseUrl: '' };
+  try { sessionStorage.removeItem('crosscheck_tab_byok'); } catch (_) {}
   updateProviderBadge();
   closeSettingsDrawer();
-  showToast('Reverted to server .env defaults');
+  showToast('Reverted to server defaults');
 }
 
 // ── ASK THE AUDITOR (GROUNDED FOLLOW-UP Q&A) ─────────────────────────────────
@@ -2331,8 +2514,12 @@ async function askAuditorQuestion() {
       <div class="mono text-[10px] text-slate-400">Model: ${escHtml(res.model || '')} · Verified citations: ${res.verified_count ?? 0}/${res.total_citations ?? 0}</div>
     `;
   } catch (e) {
-    pendingNode.className = 'p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800';
-    pendingNode.textContent = e.message || String(e);
+    const errMsg = e.message || String(e);
+    pendingNode.className = 'p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-2';
+    pendingNode.innerHTML = `<div>${escHtml(errMsg)}</div>` +
+      (/quota|limit|api key|byok|429/i.test(errMsg)
+        ? `<button type="button" onclick="openSettingsDrawer()" class="px-3 py-1 rounded-lg bg-sky-700 text-white text-[11px] font-bold cursor-pointer">Plug In Your Own API Key &rarr;</button>`
+        : '');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Ask →';

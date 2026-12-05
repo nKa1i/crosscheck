@@ -9,7 +9,11 @@
   },
   "vars": {
     "LLM_PROVIDER": "gemini",
-    "LLM_MODEL": "gemini-4-hydrogen"
+    "LLM_MODEL": "gemini-4-hydrogen",
+    "DEMO_AUDIT_LIMIT_PER_DAY": "2",
+    "DEMO_ASK_LIMIT_PER_DAY": "5",
+    "DEMO_GLOBAL_DAILY_AUDITS": "40",
+    "REQUIRE_BYOK": "false"
   },
   "d1_databases": [
     {

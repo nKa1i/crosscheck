@@ -103,6 +103,34 @@ async def get_config():
     return JSONResponse({**cfg.public_dict(), "runtime": "python"})
 
 
+@router.post("/api/test-connection")
+async def test_provider_connection(request: Request):
+    """Test configured or per-request BYOK LLM provider credentials with a lightweight ping."""
+    llm_client = _build_client_for_request(request)
+    if not llm_client.config.is_configured:
+        raise HTTPException(
+            status_code=400,
+            detail=f"API key is missing for provider '{llm_client.config.provider}'. Enter your API key and try again.",
+        )
+    t0 = time.time()
+    try:
+        resp = llm_client.complete_json(
+            system_prompt='You are a connectivity check. Return JSON {"status": "ok"}.',
+            user_prompt="Ping",
+            temperature=0.0,
+        )
+        latency_ms = int((time.time() - t0) * 1000)
+        return JSONResponse({
+            "ok": True,
+            "provider": llm_client.config.provider,
+            "model": resp.model or llm_client._resolve_model(),
+            "latency_ms": latency_ms,
+            "using_byok": bool(request.headers.get("X-LLM-Api-Key")),
+        })
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Provider connection test failed: {exc}")
+
+
 @router.get("/api/demo-bundles")
 async def list_demo_bundles():
     """List built-in synthetic multilingual demo bundles for one-click auditing."""
@@ -341,6 +369,15 @@ async def run_audit_endpoint(
         except Exception:
             pass
 
+    if custom_rules:
+        rules_scan = scan_input_text(custom_rules, max_chars=4000)
+        if not rules_scan.is_valid:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Custom policy rules failed security scan ({'; '.join(rules_scan.reasons)}).",
+            )
+        custom_rules = rules_scan.sanitized_text
+
     return _stream_audit_response(
         request,
         files_data_pre,
@@ -399,6 +436,15 @@ async def run_zip_audit_endpoint(
     if total_bytes > MAX_TOTAL_BYTES:
         raise HTTPException(status_code=400, detail="Extracted archive size exceeds the 30 MB limit.")
 
+    if custom_rules:
+        rules_scan = scan_input_text(custom_rules, max_chars=4000)
+        if not rules_scan.is_valid:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Custom policy rules failed security scan ({'; '.join(rules_scan.reasons)}).",
+            )
+        custom_rules = rules_scan.sanitized_text
+
     return _stream_audit_response(
         request,
         files_data_pre,
@@ -428,6 +474,15 @@ async def run_demo_bundle_audit(bundle_id: str, request: Request):
                 custom_rules = str(body_json.get("custom_rules") or "")
     except Exception:
         pass
+
+    if custom_rules:
+        rules_scan = scan_input_text(custom_rules, max_chars=4000)
+        if not rules_scan.is_valid:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Custom policy rules failed security scan ({'; '.join(rules_scan.reasons)}).",
+            )
+        custom_rules = rules_scan.sanitized_text
 
     files_data_pre: list[tuple[str, bytes]] = []
     for fn in sorted(os.listdir(bdir)):
@@ -566,8 +621,13 @@ async def ask_auditor_endpoint(request: Request):
     question = str(data.get("question") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    if len(question) > 1000:
-        raise HTTPException(status_code=400, detail="Question exceeds 1000 characters.")
+    q_scan = scan_input_text(question, max_chars=1000)
+    if not q_scan.is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Question failed security scan ({'; '.join(q_scan.reasons)}).",
+        )
+    question = q_scan.sanitized_text
 
     audit_data = data.get("audit_data")
     if not isinstance(audit_data, dict):
