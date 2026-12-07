@@ -12,7 +12,7 @@ COPY app/ ./app/
 COPY tests/fixtures/ ./tests/fixtures/
 COPY main.py .
 
-# Ensure session archive directory is writable by Hugging Face Spaces non-root user (UID 1000)
+# Ensure local session archive directory is writable by non-root containers
 RUN mkdir -p /app/tests/dummy_data && chmod -R 777 /app/tests
 
 ENV LLM_PROVIDER=gemini
