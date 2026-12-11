@@ -3,7 +3,7 @@
 > **Catch cross-language contract & spec contradictions before you sign.**  
 > A 4-Agent hybrid AI auditor for mixed-language deal bundles (`EN · 中文 · RU · ҚАЗ` — PDF, DOCX, CSV, `.zip`, notes, and source code) with deterministic 5-currency FX checks, **100% verbatim source grounding**, interactive Source Inspector, and ready-to-send bilingual (`EN / 简体中文`) amendment addenda.
 
-**Live Edge Demo (Cloudflare Workers + D1):** <https://crosscheck.nka1i.workers.dev>
+**Live Edge Demo (Cloudflare Workers + D1):** <https://crosscheckapp.me> *(Workers mirror: <https://crosscheck.nka1i.workers.dev>)*
 
 ---
 
